@@ -48,6 +48,13 @@ python3 -m http.server 18777 --bind 127.0.0.1 --directory "$site" >/dev/null 2>&
 trap 'kill %1 2>/dev/null || true' EXIT
 sleep 1
 
+echo "== refuse a directory others can write to"
+chmod 777 /usr/local/bin
+PK95PATCH_RELEASES=http://127.0.0.1:18777 sh deploy/install.sh && die "installed into a writable directory"
+[ ! -e /etc/systemd/system/pk95patch.service ] && [ ! -e /usr/local/bin/pk95patch ] || die "something was left behind"
+chown root:root /usr/local /usr/local/bin /opt
+chmod 755 /usr/local /usr/local/bin /opt
+
 echo "== install"
 PK95PATCH_RELEASES=http://127.0.0.1:18777 sh deploy/install.sh
 systemctl is-active pk95patch pk95patch-update.path

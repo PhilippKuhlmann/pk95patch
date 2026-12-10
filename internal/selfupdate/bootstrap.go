@@ -55,6 +55,12 @@ func (s Server) Install(ctx context.Context) error {
 			return fmt.Errorf("PK95 Patch ist hier schon installiert (%s)", p)
 		}
 	}
+	// Checked before anything is changed: the helper refuses such directories.
+	for _, dir := range []string{"/usr/local", "/usr/local/bin", "/opt", "/opt/pk95patch", serverAgent} {
+		if err := onlyRoot(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w (chown root:root %s && chmod 755 %s)", err, dir, dir)
+		}
+	}
 	ln, err := net.Listen("tcp", s.Listen)
 	if err != nil {
 		return fmt.Errorf("der Port ist nicht frei: %w", err)
