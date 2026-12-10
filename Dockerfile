@@ -1,0 +1,81 @@
+# syntax=docker/dockerfile:1
+# PK95 Patch – update management for Linux and Windows clients.
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=1.0.0 -t pk95patch .
+#
+# Needs BuildKit (cache mounts, COPY heredoc), like PK95 Monitoring. The Go stages run on the
+# build platform and cross-compile (CGO_ENABLED=0).
+
+ARG GO_VERSION=1.26
+ARG ALPINE_VERSION=3.22
+
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS base
+WORKDIR /src
+ENV CGO_ENABLED=0 GOFLAGS=-trimpath
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+
+# Agent binaries (names: internal/agentdist.FileName).
+FROM base AS agents
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+	set -e; mkdir -p /out/agents; \
+	for arch in amd64 arm64; do \
+		GOOS=linux GOARCH="$arch" go build -ldflags "-s -w -X main.version=${VERSION}" \
+			-o "/out/agents/pk95patch-agent-linux-${arch}" ./cmd/pk95patch-agent; \
+		GOOS=windows GOARCH="$arch" go build -ldflags "-s -w -X main.version=${VERSION}" \
+			-o "/out/agents/pk95patch-agent-windows-${arch}.exe" ./cmd/pk95patch-agent; \
+	done
+
+FROM base AS server
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+	GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/pk95patch .
+
+FROM alpine:${ALPINE_VERSION}
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="PK95 Patch" \
+	org.opencontainers.image.description="Updates für Linux- und Windows-Clients überwachen und automatisch installieren" \
+	org.opencontainers.image.source="https://github.com/PhilippKuhlmann/pk95patch" \
+	org.opencontainers.image.version="${VERSION}"
+
+RUN apk add --no-cache ca-certificates tzdata \
+	&& addgroup -S -g 10001 pk95patch \
+	&& adduser -S -D -H -u 10001 -G pk95patch -h /data -s /sbin/nologin pk95patch \
+	&& mkdir -p /data && chown 10001:10001 /data && chmod 0750 /data
+
+COPY --from=agents /out/agents/ /opt/pk95patch/agents/
+COPY --from=server /out/pk95patch /usr/local/bin/pk95patch
+
+COPY --chmod=0755 <<'EOF' /usr/local/bin/pk95patch-healthcheck
+#!/bin/sh
+listen="${PK95PATCH_LISTEN:-:8445}"
+port="${listen##*:}"
+host="${listen%:*}"
+case "$host" in
+"" | 0.0.0.0 | "[::]") host=127.0.0.1 ;;
+esac
+scheme=https
+case "$(printf '%s' "$PK95PATCH_NO_TLS" | tr -d ' ' | tr 'A-Z' 'a-z')" in
+1 | true | yes | on) scheme=http ;;
+esac
+exec wget -q -T 5 --no-check-certificate -O /dev/null "${scheme}://${host}:${port}/api/session"
+EOF
+
+ENV PK95PATCH_LISTEN=":8445" \
+	PK95PATCH_HTTP_REDIRECT="" \
+	PK95PATCH_DATA_DIR="/data" \
+	PK95PATCH_AGENT_DIR="/opt/pk95patch/agents" \
+	PK95PATCH_PUBLIC_URL="" \
+	PK95PATCH_INSTANCE="" \
+	PK95PATCH_DEMO="" \
+	PK95PATCH_NO_TLS=""
+
+USER 10001:10001
+VOLUME ["/data"]
+EXPOSE 8445
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 CMD ["/usr/local/bin/pk95patch-healthcheck"]
+ENTRYPOINT ["/usr/local/bin/pk95patch"]

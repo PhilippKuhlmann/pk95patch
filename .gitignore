@@ -1,0 +1,9 @@
+/pk95patch
+/pk95patch-agent
+/dist/
+/data/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
+/.claude/*.lock

@@ -1,0 +1,151 @@
+# Funktionen im Einzelnen
+
+Zurück zur [README](../README.md).
+
+- **Clients anbinden – zwei Wege:**
+  - **Agent** (`pk95patch-agent`, empfohlen): Einzeiler unter *Agents & SSH*, als root ausführen. Der Agent
+    meldet sich per HTTPS beim Server (Long-Polling, keine offenen Ports auf dem Client, funktioniert hinter NAT),
+    prüft das Server-Zertifikat per Fingerabdruck und führt **nur seine eingebauten Skripte** aus – der Server
+    schickt Auftragsart und geprüfte Parameter, nie Shell-Code.
+  - **SSH** (agentlos): PK95 Patch hat einen eigenen Ed25519-Schlüssel (Datei `ssh_ed25519` im Datenverzeichnis).
+    Öffentlichen Schlüssel bei root hinterlegen (oder einem Benutzer mit `sudo` ohne Passwort). Host-Schlüssel
+    werden beim ersten Kontakt gemerkt; ein geänderter Schlüssel wird abgelehnt, bis er zurückgesetzt wird.
+- **Distributionen:** Debian, Ubuntu, Proxmox VE (apt) sowie Rocky, AlmaLinux, RHEL, Fedora (dnf/yum).
+- **Updates überwachen:** Paketlisten aktualisieren, verfügbare Updates mit Version und Quelle,
+  Sicherheitsupdates (apt: Security-Quellen; dnf: `updateinfo` mit RHSA/RLSA/ALSA und Schwere), Neustart nötig
+  (`/var/run/reboot-required`, `needs-restarting -r`, neuerer Kernel), gesperrte Pakete (`apt-mark hold`,
+  `versionlock`), Hinweis auf parallel laufende Automatiken (unattended-upgrades, dnf-automatic).
+- **Automatisch installieren über Update-Richtlinien:** Jeder Client gehört zu einer Richtlinie: *Nur melden*,
+  *Sicherheitsupdates* oder *Alle Updates*; Wartungsfenster (Wochentage, Beginn, Dauer – auch über Mitternacht);
+  Neustart *nie* oder *wenn erforderlich*; Ausschlüsse mit Mustern (`mysql-*`, `linux-image-*`); Updates
+  zurückhalten, bis sie *n* Tage bekannt sind. Pro Fenster einmal: frische Prüfung, dann Installation, dann ggf.
+  Neustart und erneute Prüfung. Neue Clients landen in „Standard“ (*Nur melden*).
+- **Von Hand:** prüfen, Sicherheits-/alle/ausgewählte Updates installieren, neu starten – einzeln oder für
+  mehrere Clients auf einmal. apt behält lokale Konfigurationsdateien (`--force-confold`), installiert nur
+  Upgrades (`install --only-upgrade`) und entfernt nie Pakete.
+- **Zurückgehaltene Pakete:** Was apt zurückhält (neue Abhängigkeiten oder Entfernungen nötig), zeigt die Prüfung mit
+  einer Vorschau von `apt full-upgrade` (was installiert, was entfernt würde). Per Klick als Full-Upgrade
+  installierbar – entfernt werden dürfen nur die Pakete aus der Vorschau; will apt mehr entfernen, bricht der Client ab.
+  Automatisch per Richtlinie („Alle Updates“ ohne Zurückhalten): *wenn nichts entfernt wird* oder *auch mit
+  Entfernungen laut Vorschau* (höchstens 10, keine ausgeschlossenen). Ein Update, das eine Entfernung bräuchte,
+  blockiert nie die anderen: Es wird zurückgestellt, der Rest installiert.
+  Hält eine Paketsperre (`apt-mark hold`) Updates zurück, sagt der Hinweis das; die Sperre lässt sich auf der
+  Client-Seite aufheben („Sperre aufheben…“, danach wird neu geprüft).
+- **Dienste neu starten:** Die Prüfung findet Dienste, die noch ersetzte Bibliotheken oder Programme nutzen
+  (`/proc/*/maps` „(deleted)“ → systemd-Unit), z. B. nginx und PHP-FPM nach einem OpenSSL-Update. Neustart per Klick,
+  nach einer Installation von Hand oder per Richtlinie. Geschützt und nie neu gestartet: dbus, Anmeldung, Netzwerk,
+  VPN (Tailscale, WireGuard, OpenVPN …), Firewall, Docker/containerd/LXC, libvirt, Kubernetes,
+  Proxmox-Cluster/HA, Ceph und der Agent selbst.
+- **Paketverlauf je Client:** wann welches Paket installiert, aktualisiert oder entfernt wurde (alte → neue Version) und
+  ob es PK95 Patch war oder jemand anderes – mit Befehl und Benutzer, soweit der Client sie protokolliert (dpkg- und
+  apt-Protokoll, rpm-Datenbank, Windows-Update-Verlauf). Beim ersten Mal rückwirkend bis zu 400 Tage, aufbewahrt zwei Jahre.
+- **Wichtige Pakete:** PHP, MySQL, MariaDB, PostgreSQL, Redis/Valkey, MongoDB, Nginx, Apache, Tomcat, HAProxy,
+  OpenSSL, OpenSSH, sudo, glibc, systemd, Node.js, Python, Java, Docker, Podman, Postfix, Exim, Dovecot, BIND,
+  Samba, Proxmox VE/PBS und der laufende Kernel – auf allen Clients mit Version, Update und Support-Ende.
+- **Sicherheitslücken:** Abgleich der wichtigen Pakete mit [OSV.dev](https://osv.dev) (Debian Security
+  Tracker, Ubuntu CVE Tracker, Rocky-/Alma-Advisories), Schwere nach CVSS v3 (sonst v4, jeweils der
+  Grundwert; v4-Tabellen von FIRST, BSD-Lizenz in `internal/vuln/cvss4.go`), „behoben in“ je Distribution, eindeutig gezählt über alle Clients. Der Kernel wird über seine Sicherheitsupdates bewertet (OSV kennt über
+  tausend Einträge pro Kernelversion).
+- **Support-Ende:** über [endoflife.date](https://endoflife.date) für Betriebssystem und Software. Pakete aus dem
+  Archiv der Distribution gelten als unterstützt, solange die Distributionsversion es ist (Backports von
+  Sicherheitsfixes); bei Fremdquellen (deb.sury.org, nginx.org, MySQL-/MariaDB-/Docker-/PGDG-Repositories, PPAs,
+  Remi) zählt das Upstream-Ende.
+- **Proxmox VE / Backup Server:** erkannt (Version, Cluster, Quorum, laufende VMs/CTs, Ceph). „Alle Updates“ läuft
+  dort als `apt-get dist-upgrade`, wie Proxmox es vorschreibt – bricht aber ab, wenn dabei Proxmox-Pakete
+  (`proxmox-ve`, `pve-manager`, `qemu-server` …) entfernt würden; Ausschlüsse werden währenddessen per `apt-mark hold`
+  gesperrt. Automatische Neustarts von PVE-Knoten nur, wenn die Richtlinie es erlaubt, keine Gäste laufen, der
+  Cluster Quorum hat und kein anderer Knoten des Clusters gerade neu startet (also einer nach dem anderen);
+  Ceph-Knoten nie. Proxmox Backup Server: Neustart nur, wenn keine Aufgabe läuft (Sicherung, Restore, Verify,
+  Sync, Prune, Garbage Collection); auf PVE-Knoten zählen laufende Aufgaben (z. B. vzdump) ebenso. Automatische
+  Neustarts prüfen das direkt vor dem Neustart noch einmal auf dem Client selbst und brechen sonst ab. Hinweise bei Enterprise-Repo ohne Abo (401) und bei „Nur Sicherheitsupdates“ (Proxmox-Pakete
+  haben keine Security-Quelle).
+- **Windows-PCs und -Server** (Windows 10/11, Server 2016+; nur per Agent): Einzeiler für eine Administrator-PowerShell
+  (*Agents & SSH*), der Agent läuft als Dienst und stellt Windows Update auf „nur herunterladen“. Prüfung: offene Windows-
+  Updates mit KB-Nummer und Schwere (Sicherheit, kumulativ, .NET, Defender-Signaturen), Treiber, Feature-Upgrades und
+  Programme über winget. Richtlinien installieren Sicherheits- bzw. alle Updates; Treiber und winget-Programme nur,
+  wenn die Richtlinie es erlaubt (Schalter *Treiber*, *winget*), Feature-Upgrades nur per Auswahl. Support-Ende von
+  Windows 10/11 (je Version, z. B. 22H2/24H2, Home/Pro vs. Enterprise/Education) und Windows Server über
+  endoflife.date; Programme (Chrome, Firefox, 7-Zip, Office, Java, Veeam …) mit Lücken und Support-Ende. Neustart mit Meldung und Countdown für angemeldete Benutzer (PC: 15 Minuten im
+  Wartungsfenster, 5 Minuten von Hand; Server: 1 Minute).
+- **Docker-Container** (*Container*, Reiter auf der Client-Seite): Prüfungen melden die Container (Image, Stand,
+  Compose-Projekt/-Dienst). PK95 Patch fragt die Registry (Docker Hub, ghcr.io, quay.io …, anonym per HEAD, 6 h
+  zwischengespeichert, nur bei erlaubten Online-Abfragen) nach dem aktuellen Digest des Tags und zeigt Container mit
+  neuerem Image. Compose-Dienste lassen sich per Auswahl aktualisieren (`docker compose pull` + `up -d --no-deps`, danach
+  Prüfung, ob der Container läuft); mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal
+  gebaute Images: „nicht prüfbar“.
+- **Update-Sperren** (*Update-Sperren*, Schloss in der Update-Liste): ein Update sperren – ein Paket oder Muster
+  (`php8.4-*`), eine Version (`8.4.24` sperrt alle Builds davon, nicht 8.4.25) oder alle Versionen; für alle Clients,
+  eine Richtlinie oder einen Client; optional mit Ablaufdatum. Gesperrte Updates installiert PK95 Patch weder per
+  Richtlinie noch von Hand noch im Patchplan, auch nicht als Abhängigkeit (für den Lauf per `apt-mark hold`
+  festgehalten). Freigeben per Klick.
+- **Sperrzeiten**: Zeiträume ohne automatische Installation und Neustarts (alle Richtlinien oder eine). Prüfungen
+  laufen weiter; das nächste Wartungsfenster wird hinter die Sperrzeit gelegt.
+- **Eigene Skripte vor/nach Updates**: Skripte auf dem Client unter `/etc/pk95patch/hooks/pre-upgrade.d/`,
+  `post-upgrade.d/`, `pre-reboot.d/` (Windows: `C:\ProgramData\PK95Patch\hooks\…\*.ps1|.cmd|.bat`) laufen bei jeder
+  Installation bzw. jedem Neustart – nach Namen, je höchstens 10 Minuten, nur wenn root gehört und nicht für andere
+  beschreibbar (Windows: nur für Administratoren änderbar). Ein fehlgeschlagenes Vorher-Skript bricht ab; Fehler
+  eines Nachher-Skripts stehen im Auftrag und lösen eine Benachrichtigung aus. Umgebung `PK95_PHASE`,
+  `PK95_PACKAGES`, `PK95_RESULT`. PK95 Patch schickt nie Befehle – die Client-Seite zeigt nur, welche Skripte es gibt.
+- **Docker per Richtlinie**: Richtlinien aktualisieren Compose-Dienste mit neuerem Image automatisch – in einem eigenen
+  Zeitfenster (Wochentage, Beginn, Dauer; unabhängig vom Paket-Modus, auch bei „Nur melden“) oder im Paket-Fenster nach
+  den Updates; einmal pro Fenster, Ausnahmen mit `docker:projekt/dienst` oder `docker:image*`. Eigene Docker-Fenster
+  stehen im Wartungskalender.
+- **Web-Anwendungen** (Reiter *Anwendungen* auf der Client-Seite, oben auf *Container*): Prüfungen finden WordPress
+  und Nextcloud unter `/var/www`, `/srv`, `/home`, `/usr/share/nginx`, `/opt` (bis 6 Ebenen tief) und Nextcloud
+  All-in-One (Mastercontainer). Neue Versionen meldet die Anwendung selbst (WP-CLI, `occ update:check`), sonst
+  endoflife.date; bei AIO zählen die Images seiner Container. Aktualisieren (von Hand, Umfang „nur die Anwendung“ oder
+  „mit Plugins, Themes bzw. Apps“) läuft immer als Eigentümer der Dateien, nie als root (Dateien von root: nicht
+  möglich) und nur, wenn niemand sonst den Code ändern kann: Das Verzeichnis, alle übergeordneten Ordner und die
+  wichtigen Dateien müssen root oder dem Eigentümer gehören und dürfen nicht für alle beschreibbar sein – sonst zeigt
+  PK95 Patch die Anwendung nur an. WordPress mit WP-CLI nach einer Datenbank-Sicherung (`/var/backups/pk95patch/wordpress`, die letzten drei;
+  fehlt WP-CLI, wird es von wp-cli.org geladen und gegen die veröffentlichte SHA-512 geprüft), Nextcloud mit dem
+  eigenen Updater (`updater.phar --no-interaction`, danach `occ status`), AIO über `daily-backup.sh` im Mastercontainer
+  (`AUTOMATIC_UPDATES`, wahlweise mit seiner Borg-Sicherung; danach Prüfung, ob der Nextcloud-Container läuft).
+  Richtlinien aktualisieren sie auf Wunsch – getrennt von Paketen und Containern: nach den Paket-Updates im
+  Wartungsfenster oder in einem eigenen Zeitfenster (auch bei „Nur melden“); Ausnahmen `app:wordpress`, `app:nextcloud`,
+  `app:aio` oder `app:wordpress:/var/www/pfad`. Die AIO-Container sind keine Compose-Ziele.
+- **Windows-Feature-Upgrade** (von Hand auf der PC-Seite, z. B. 11 24H2 → 25H2 oder 10 → 11): erst eine Prüfung
+  (Platz, RAM, TPM 2.0, Secure Boot, die Kompatibilitäts-Einschätzung von Windows, ob Windows Update die Version
+  anbietet), dann Zielversion per `TargetReleaseVersion` einstellen, Feature-Update installieren, Neustart mit
+  Countdown. Ziel: die neueste H2-Version laut endoflife.date (sonst 25H2). Nicht für Windows Server.
+- **Wartungskalender** (Menü *Wartungskalender*): die Wartungsfenster der nächsten 7/14/31 Tage je Richtlinie mit
+  ihren Clients – für das nächste Fenster die Zahl der Updates (Stand letzte Prüfung) und was noch auf den
+  Rollout-Ring wartet, erlaubte Neustarts, erledigte Fenster und Sperrzeiten (durchgestrichen, mit Grund).
+- **Standorte**: freies Feld je Client (Bearbeiten oder Mehrfachauswahl in der Client-Liste); Filter und Gruppierung
+  in der Client-Liste, Patch-Bericht je Standort. Kunden gibt es nicht: eine Installation gehört immer einem Kunden.
+- **Client-Liste für viele Clients**: eine Zeile je Client, sortierbare Spalten, Gruppen nach Standort, Richtlinie,
+  Zustand oder System mit Zustandsleiste, einzeln oder alle einklappbar; das Kästchen im Gruppenkopf wählt die Gruppe.
+- **Rollout-Ringe**: eine Richtlinie „kommt nach“ einer anderen – sie installiert eine Version erst, wenn sie dort seit
+  N Tagen erfolgreich installiert ist (Pakete, die es dort nicht gibt: N Tage nach Erscheinen). Schlägt im früheren
+  Ring eine Installation fehl, wartet der spätere.
+- **Distributions-Upgrade** (Debian 11 → 12, 12 → 13; von Hand auf der Client-Seite): erst eine Prüfung, die nichts
+  ändert (freier Platz, `dpkg --audit`, gesperrte Pakete, ob jede Paketquelle die neue Version anbietet – mit
+  temporären Paketlisten getestet), dann das Upgrade: Paketquellen sichern (`/var/backups/pk95patch-release-…`),
+  alte Version auf Stand bringen, Quellen umstellen (Fremdquellen ohne neue Version werden deaktiviert), `apt upgrade
+  --without-new-pkgs`, `apt full-upgrade`, bei Bedarf Neustart. Bricht vor jeder Installation ab und stellt die Quellen
+  zurück, wenn Paketlisten fehlen oder wichtige Pakete (openssh-server, systemd, sudo, Kernel …) entfernt würden. Der
+  Server nimmt das Upgrade nur nach einer höchstens 24 Stunden alten Prüfung ohne Hindernisse an. Ubuntu (LTS → LTS,
+  z. B. 22.04 → 24.04) über `do-release-upgrade` im nicht-interaktiven Modus, sobald Ubuntu das Upgrade anbietet
+  (meist ab dem ersten Punkt-Release). Nicht für Proxmox-Server (pve8to9).
+- **Proxmox-Patchplan** (Menü *Proxmox-Patchplan*): aktualisiert die Knoten eines Clusters oder einen Einzelknoten
+  einen nach dem anderen – prüfen, full-upgrade, bei Ceph `noout` setzen, Gäste wegmigrieren (VMs live, Container
+  mit kurzem Neustart, HA-Gäste über den HA-Manager, über `pvesh` vom Knoten selbst aus), neu starten (nur wenn
+  nötig), warten bis Quorum und Ceph wieder gesund sind, Gäste zurückmigrieren, `noout` aufheben. Alternativ
+  *ohne Verschieben*: Proxmox fährt die Gäste beim Neustart herunter und startet die mit „onboot“ wieder. Vorher
+  eine Vorschau mit Reihenfolge, Migrationszielen und Hindernissen (kein Quorum, Ceph nicht gesund, 2 Knoten ohne
+  QDevice mit HA, zu wenige Knoten online). Bei jedem Problem hält der Plan an: fortsetzen, Schritt überspringen
+  oder abbrechen. Knoten ohne Agent dienen nur als Ziel. Während ein Plan läuft, lässt die Richtlinie die Knoten in Ruhe.
+- **Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook (Code aus PK95 Monitoring): Auslöser
+  einzeln wählbar (fehlgeschlagene Installation, Client nicht erreichbar, Agent offline/wieder da, Neustart
+  fehlgeschlagen oder zurückgestellt, neue kritische behebbare Lücke, Support-Ende, geänderter SSH-Host-Schlüssel,
+  verpasste Frist …). Alles innerhalb von 30 Sekunden geht gebündelt als eine Nachricht raus. Dazu ein täglicher
+  oder wöchentlicher Bericht (Vorschau unter *Einstellungen*).
+- **Patch-Bericht als PDF** pro Monat: Installationen, aktualisierte Pakete je Client (vorher/nachher), Neustarts,
+  Dienst-Neustarts, offene Punkte und der aktuelle Stand – zum Herunterladen (*Aufträge*) und auf Wunsch am 1. des
+  Monats automatisch per Mail/Telegram.
+- **Anmeldung mit Passkey** (*Einstellungen → Passkeys*): Fingerabdruck, Gesicht oder Geräte-PIN statt Passwort, auch
+  über einen Passwortmanager oder Sicherheitsschlüssel. Hinzufügen braucht das Passwort; Entfernen meldet alle anderen
+  Geräte ab; das Passwort bleibt gültig. Voraussetzung: HTTPS mit gültigem Zertifikat und ein Name statt einer
+  IP-Adresse. Ein Passkey gilt nur für die Adresse, unter der er angelegt wurde.
+- **Paketsuche** über alle Clients (z. B. `xz-utils`, `log4j`), **Aufträge** mit Protokoll und geänderten Paketen,
+  **Ereignisse**.

@@ -1,0 +1,38 @@
+# PK95 Patch - agent installer for Windows (amd64, arm64) as a service.
+# The web UI shows the complete command (with key and checksums) under "Agents"; run it in a
+# PowerShell started as administrator. Agent version on the server: {{.Version}}
+param(
+	[Parameter(Mandatory = $true)][string]$Key,
+	[string]$Sha256Amd64 = '',
+	[string]$Sha256Arm64 = '',
+	[string]$Fingerprint = {{psq .Fingerprint}}
+)
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$server = {{psq .ServerURL}}
+$me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Bitte die PowerShell als Administrator starten.' }
+if ($Fingerprint) {
+	# self-signed certificate: accept exactly this one (SHA-256 of the certificate)
+	$fp = $Fingerprint.ToUpper()
+	[Net.ServicePointManager]::ServerCertificateValidationCallback = {
+		param($s, $c)
+		([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($c.GetRawCertData())) -replace '-', '') -eq $fp
+	}
+}
+$arch = 'amd64'
+$sha = $Sha256Amd64
+if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $arch = 'arm64'; $sha = $Sha256Arm64 }
+if ($sha -notmatch '^[0-9a-fA-F]{64}$') { throw "Keine gültige SHA-256-Prüfsumme für $arch - ist der Agent für $arch auf dem Server vorhanden?" }
+$tmp = Join-Path $env:TEMP ('pk95patch-agent-' + [guid]::NewGuid().ToString('N') + '.exe')
+Write-Host "Lade pk95patch-agent ($arch) von $server ..."
+Invoke-WebRequest -UseBasicParsing -Uri "$server/agent/download/windows/$arch" -OutFile $tmp
+$got = (Get-FileHash -Algorithm SHA256 $tmp).Hash
+if ($got -ne $sha.ToUpper()) { Remove-Item $tmp -ErrorAction SilentlyContinue; throw "Prüfsumme stimmt nicht: erwartet $sha, erhalten $got" }
+$a = @('install', '--server', $server, '--key', $Key)
+if ($Fingerprint) { $a += @('--fingerprint', $Fingerprint) }
+& $tmp @a
+$rc = $LASTEXITCODE
+Remove-Item $tmp -ErrorAction SilentlyContinue
+if ($rc -ne 0) { throw "Installation fehlgeschlagen (Exit-Code $rc)." }

@@ -1,0 +1,175 @@
+# PK95 Patch
+
+Update management for Linux servers (apt, dnf/yum): monitor updates, install them by policy (maintenance
+windows), and show important software (PHP, MySQL, Nginx, Apache, …) with vulnerabilities (OSV.dev) and end of
+life (endoflife.date). Single Go binary, SQLite, embedded vanilla-JS SPA in the PK95 Core design (same as
+`~/code/pk95monitoring`). Hosts are reached by the agent (`cmd/pk95patch-agent`, HTTPS long poll) or over SSH.
+Installation and env: `README.md`; every feature with its rules: `docs/funktionen.md` (keep both current). Shared types: `internal/model` (read it first – it is the contract).
+
+- Run tests: `go test -race ./...`; all static checks: `make check` (vet incl. GOOS=linux, gofmt, `node --check`, `sh -n`).
+- Demo UI: `.claude/launch.json` → `demo` (port 18098, simulated hosts in `internal/fake`); login in `data/demo/test-login`.
+- Agent cross-build: `make agents` → `dist/agents/` (linux amd64/arm64, CGO-free).
+- Code is English (identifiers, comments, routes, JSON keys, logs); only user-facing texts are German.
+- One installation = one customer (it runs at the customer; data may later go to a central PK95 Core). Never add a
+  customer dimension inside the app – group by site, policy, state or OS instead.
+- User-facing name for a managed host is „Client“ / „Clients“ (servers, PCs, VMs, containers); „Server“ only for the
+  PK95 Patch server itself and product names (Windows Server, Proxmox Backup Server, SMTP-Server).
+- Mutating UI requests need the header `X-PK95: 1` (CSRF guard); `web/app.js` sets it in `api()`.
+
+## Layout
+
+| Path | Content |
+|---|---|
+| `internal/hostscript` | the shell scripts run on the hosts (`lib.sh` + `scan.sh`/`upgrade.sh`/`reboot.sh`), `Build` (validated params as shell vars), `Validate`, `Parse` of the `@@section` output. Same scripts for SSH and agent. |
+| `internal/sshx` | SSH runner (`sh -s` / `sudo -n sh -s`), server key `ssh_ed25519`, host key trust on first use |
+| `internal/agent`, `cmd/pk95patch-agent` | agent: register, long poll `/agent/v1/poll`, run built-in scripts, post `/agent/v1/result`; systemd unit |
+| `internal/agentdist` | agent binaries catalog (SHA-256), `install.sh` template, one-liner |
+| `internal/vuln` | software catalog + detection (`Detect`, vendor vs. distro package), OSV client + `Assess`, CVSS v3 and v4 base scores (`cvss4.go`; v4 counts only without v3), endoflife.date client, `Judge`, `ViaDistro` |
+| `internal/core` | hosts, groups (policies), jobs (`Enqueue`, `Complete`, agent claim/wait), scheduler + windows (`scheduler.go`), risk worker (`risk.go`), UI views (`views.go`) |
+| `internal/store` | SQLite: settings, objects (host, group, state, risk), users/sessions, events, jobs, agent tokens, cache |
+| `internal/api` | HTTP: session auth, UI API, agent endpoints, static files |
+| `internal/report` | patch report as PDF (`Render`; own minimal PDF writer `pdf.go`: Helvetica, WinAnsi, tables) |
+| `internal/selfupdate`, `cmd/pk95patch-release` | signed releases, root update helper, `pk95patch install` (`bootstrap.go`); signing tool |
+| `deploy/` | `install.sh` (release asset), `e2e.sh` (install, update, rollback with real systemd; CI only, throwaway machine) |
+| `internal/fake` | demo runner (simulated Debian/Ubuntu/Rocky/Proxmox hosts producing real script output) |
+| `web/` | SPA: `app.js`, `style.css` (PK95 Patch additions at the end), `theme.js`, `logo.svg`, `fonts/` |
+
+## Rules
+
+- Never send shell code to agents: new job parameters must be validated in `hostscript.Validate` (agents call it too).
+- Jobs: `Complete` ends the job first (`FinishJob`) and applies side effects only if that succeeded (repeated or
+  late deliveries change nothing). Jobs have a deadline: policy jobs end with their window, reboots after 15 min,
+  others after 24 h (`failStale`). An agent that polls is idle: `reclaim` requeues jobs handed out < 60 s ago,
+  confirms reboots and fails the rest; only the newest poll per host waits.
+- Installed packages live in their own object (`pkgs`, read via `c.packages`), not in the host state – the lists
+  poll `Rows()` often. Risk objects are cached in memory (`c.risks`, written via `putRisk`).
+- Host scripts: the body is wrapped in `{ … } </dev/null` (children must not read the script from stdin); package
+  managers run via `pk_run` (output to a file, no SIGHUP/SIGPIPE); apt installs with `--no-remove` and restores
+  automatic marks; dnf passes excludes as `-x`; `set -f` only around the pattern loop.
+- Host script output: sections `@@name`; human log on stderr. Tab-separated fields must never be empty when the
+  shell reads them back (`read` merges tabs) – use `-` as placeholder (see `pk_upgradable`).
+- apt upgrades: `install --only-upgrade <list>` with `--force-confdef --force-confold`, never `dist-upgrade`/autoremove.
+- OSV: the kernel is not queried (>1000 records per version). Distribution packages follow the OS release's
+  support (`vuln.ViaDistro`); only vendor packages (`vuln.IsVendor`) and products (Proxmox) use upstream EOL.
+- Copied from PK95 Monitoring, keep in sync: `web/style.css` (up to the "PK95 Patch additions" banner), the first
+  part of `web/app.js` (icons, helpers, API, toasts, dialogs, forms – up to the "PK95 Patch" banner),
+  `internal/api/password.go`, `internal/app/cert.go`, session/setup code in `internal/api/api.go`.
+- Proxmox: `pk_pve` reports product/cluster/quorum/guests; mode "all" on Proxmox is a guarded `dist-upgrade`
+  (refused when it would remove Proxmox packages). Reboots of PVE nodes go through `core.RebootHold`
+  (`internal/core/proxmox.go`): policy opt-in `reboot_pve` (PVE and PBS), no guests, no running Proxmox tasks
+  (`tasks`, consoles excluded), quorum, one node per cluster at a time. Automatic reboots carry `guard` – reboot.sh
+  re-checks guests/tasks on the host and refuses ("Neustart zurückgestellt", job canceled, rescan first).
+- Agent self-update: the poll answer carries `update` (version, path, sha256) when the agent runs another version
+  (`api.agentUpdate`; never for "dev" builds); the agent installs it only when idle (`Agent.SelfUpdate`) and exits
+  with `ErrRestart`, systemd restarts it. Setting `no_agent_update` switches it off. The host scripts are compiled
+  into the agent: script changes reach agents only with a new version number.
+- Download errors: `pk_apt_retry` re-runs apt (after `apt-get update`) twice, 2 min apart, when the last log
+  (`pk_lastlog`, kept until the next `pk_run`) shows a fetch error – apt downloads before it installs, so nothing
+  changed. The job summary then names the source (`fetchFailure`).
+- Live log: `pk_run` passes the package manager's output on while it grows; the agent posts the stderr so far every
+  4 s (`/agent/v1/progress`, `livelog.Buf`), SSH and demo jobs store it via `storeProgress`; `SetJobOutput` only
+  touches running jobs, `Complete` writes the final log. The server page shows the running job with its log tail.
+- Notifications: `internal/notify` is copied from PK95 Monitoring (keep in sync). `core.Alert(kind, …)` writes the
+  event and queues a notification when the kind is wanted (`AlertKinds`, `Settings.Notify.Kinds`); `alertLoop` flushes
+  every 30 s (several → one combined message) and sends the report (`Digest`). Notify secrets are only changed via
+  `SaveNotify`; `SaveSettings` keeps them.
+- Kept-back packages: scans add `@@fullplan` (simulated dist-upgrade) when apt holds packages back; mode `full`
+  runs dist-upgrade and refuses removals outside `JobParams.Remove` (the preview the user confirmed). Policies may
+  do it automatically (`Group.FullUpgrade` safe/remove, `PolicyParams`); their jobs carry `Fallback` (install the rest
+  without removals instead of failing). Plain apt upgrades first simulate the list (`pk_apt_sim`) and set aside
+  updates that need a removal (`@@skipped`) – one such update must never block the others.
+- Service restarts: `pk_restart` (`@@restart`, `unit\tprotected`) from `/proc/*/maps` "(deleted)" + cgroup;
+  `pk_protected` in lib.sh is the only list of protected units (the script refuses them). Job kind `restart`
+  (`Units`, validated by `hostscript.ValidUnit`); upgrades with `Restart` (policy `restart_services`) restart the
+  unprotected ones afterwards (`@@restarted`).
+- Patch report: `core.ReportData` / `ReportPDF` / `ReportMessage`; jobs via `store.JobsCreated` (with changes –
+  `Jobs()` never loads them). Monthly mail on the 1st at `DigestHour` (`Notify.Report`, `maybeReport`).
+- Proxmox patch plan (`internal/core/pveplan.go`, object `pveplan`): `PlanPreview` (topology, moves, blockers),
+  `StartPlan`, `AdvancePlans` (scheduler tick + after jobs of plan hosts; `planMu`), steps scan → upgrade → noout →
+  evacuate → reboot → back → return → unnoout. Job kind `pve` (`Action` migrate/noout-set/noout-unset, `Moves`
+  "type:vmid:from:to", validated by `hostscript.ValidMove`; `pk_migrate` uses `pvesh`/`ha-manager` from the patched
+  node). The plan waits until the host state has the job's results (`caught`: `InvJob`, `PVEJob`). Scans report
+  `node`, `qdevice`, `ha`, `replication`, `ceph_health` and the sections `@@pvenodes`, `@@guests`. Plan hosts are
+  skipped by the scheduler/policy (`planHost`); `RebootHold` holds while a plan of the cluster is open.
+- Debian major upgrade (`release.sh`, `internal/core/release.go`): job kinds `release-check` (read-only) and `release`
+  (`From`/`To` validated against `hostscript.ReleaseNext`, `Disable` = source file base names). The server builds the
+  parameters itself (`ReleaseCheckParams`, `ReleaseParams`: fresh check < 24 h, no blockers, all failing third-party
+  sources disabled). release.sh restores the sources when lists fail or vital packages would go; it reports the OS
+  facts only at the end (sections with the same name would merge). Tests override `/etc` via `PK95_TEST_ETC`;
+  the source rewrite is portable sed (no `-i`, no `\b`).
+- Update blocks (`blocks.go`, object `block`): `PolicyParams`/`policyRun`, `BlockParams` (manual) and the patch plan
+  pass them as `JobParams.Block` ("pattern@version"); `pk_blocked` in lib.sh skips them and holds them for the run
+  (`pk_tmphold`, released by the EXIT trap too). `hostscript.BlockMatches` = the same version rule in Go.
+- Freeze periods (`freeze.go`, object `freeze`, cached in `c.freezes`): `policy` does nothing while frozen;
+  `nextRunFree` moves the next window behind it. Rollout rings (`ring.go`): `Group.After/AfterDays`, `policyRun`
+  restricts the run to versions proven in the earlier ring (`ringOf`, from job changes; cached a minute).
+- Docker (`docker.go`, `internal/registry`): scans report `@@docker` ("name|image|id|state|project|service|digests");
+  `Assess` asks `c.Registry` for the tag's digest (cache `reg:<image>`, 6 h; the demo runner is the registry) and
+  stores `Risk.Docker`; `containerViews` compares with the local repo digests. Job `docker` (`Targets`
+  "project/service", validated + checked against the last scan by `DockerParams`); docker.sh reads the project
+  directory and compose files from the container labels itself.
+- Windows (`internal/hostscript/win/*.ps1`, `BuildFor("windows", …)`): PowerShell 5.1-compatible scripts with the same
+  `@@sections` (pkgmgr `winupdate`, upgradable with KB/severity/title as fields 6–8, names `KB…`, `upd-…`,
+  `winget:<id>`). `PK95_TEST_WIN` = fixture directory (tests run under pwsh; `TestWindowsScriptsPS51` rejects
+  7-only syntax). Agent: `paths_windows.go` (ProgramData paths, MachineGuid, `.ps1` with BOM via powershell.exe -File,
+  self-update renames the running exe to `.old.exe`), `install_windows.go` (service with recovery, AU policy
+  AUOptions=3). Reboots get `Countdown` (`windowsCountdown`).
+- Maintenance calendar (`calendar.go`, `/api/calendar?days=`): windows per day and policy; update counts
+  (`policyRun`) only for each policy's next unfrozen window, later ones `-1`. Sites: `Host.Site` (free text, ≤80),
+  `SetSite` (bulk), `Sites()`; report per site via `ReportData(…, site)` / `ReportPDF(month, site)` (`overviewOf` =
+  Overview of some rows). Clients list (`hostLine`, `groupHead`, `groupHosts`): one line per client, sort `HSORT`,
+  groups `GROUPBY` (site, policy, state, OS) with a health bar; grouped by site by default only with ≥ 2 sites.
+- Hooks: `pk_hooks`/`pk_hooklist` (lib.sh), `Pk-Hooks`/`Pk-HookList` (win/lib.ps1); dirs `/etc/pk95patch/hooks/<phase>.d`,
+  phases pre-upgrade/post-upgrade/pre-reboot; owner root + no g/o write (Windows: ACL only SYSTEM/Admins); pre failure →
+  exit 6 with `@@error`; section `@@hooks` "phase\tname\tstate" (ready, unsafe, exit code). `saveInventory` keeps
+  Docker/Hooks when a script did not report them (`DockerKnown`, `HooksKnown`). Tests: PK95_TEST_HOOKS(_UID).
+- Docker and web applications by policy are two lanes (`lane` in docker.go: `laneDocker`, `laneApps`): `Group.Docker`
+  "update" / `Group.Apps`; each once per window (`HostState.DockerWindow` / `AppsWindow`) after the package run
+  (`afterPackages`), or with `DockerOwn` / `AppsOwn` in its own window (`…Days/Start/Duration`, `lane.window`, `ownWindows`
+  in the tick, independent of `Mode`, scans first when older than 2 h; calendar entries `Kind` "docker"/"apps");
+  `policyTargets`; container exclusions are "docker:…" in `Group.Exclude` – `PkExcludes` strips them from job params.
+- Web applications (`internal/core/apps.go`, `hostscript/apps.sh`, `pk_apps` in lib.sh): scans report `@@apps`
+  ("kind\tpath\tversion\towner\tnew\tplugins\tthemes\tnote\tname"; kinds wordpress, nextcloud, aio). Job `app`
+  (`Targets` "wordpress:/path", "nextcloud:/path", "aio" – `hostscript.ValidAppTarget`; `Action` core/all; `Backup` =
+  AIO backup) reports `@@appupd` and `@@apps` again. WordPress/Nextcloud run via `pk_as` (runuser) as the file owner,
+  never root (root-owned: `Note` root, blocked). AIO: `daily-backup.sh` returns no exit codes – the script checks
+  itself; AIO containers are never Compose targets (`aioContainer`). `vuln.DetectApps` adds them to the software
+  (category "Web-Anwendung", vendor EOL, no OSV). `Group.Apps` = lane `laneApps` (`policyLane` →
+  `queuePolicyApps`), separate from packages and containers; exclusions "app:…" (`PkgExcludes` strips them). Tests: PK95_TEST_APPS.
+- Windows feature upgrade: job kinds release-check/release with From/To "win11-24h2"/"win11-25h2"
+  (`hostscript.WinReleaseOK`, `ReleaseLabel`), `win/release.ps1` (TargetReleaseVersion policy + feature update via
+  `Pk-InstallWU`), `core.winRelease` (target from cached `eol:windows`, H2 only, PCs only), `winFindings`.
+- Passkeys (`internal/webauthn`, standard library only; `internal/api/passkey.go`, table `passkeys`): discoverable
+  credentials, user verification always required, attestation ignored; a passkey is bound to the origin it was made on
+  (stored, RP ID = its host name). Challenges are stateless (HMAC, purpose "login" / "register:<user>", 5 min, once).
+  Adding one needs the password, removing one ends the other sessions; the password always stays valid. Tests use the
+  software authenticator `webauthn/webauthntest`.
+- Trust rules (security review 12/2026): clients, their local users and container images are untrusted.
+  Web application code runs only after `pk_wp_safe`/`pk_nc_safe` (`pk_app_safe`: every directory from / and the entry
+  files belong to root or the owner; note `unsafe`), through `pk_as` (no HOME, root's timeout, `PK_END` = 5 min per scan);
+  queries via `pk_ask` (output through a file), user files only via `pk_head`. docker.sh ignores Compose labels that come
+  from the image (`pk_compose_made`). `registry.New` reaches public HTTPS addresses only, internal ones need
+  `PK95PATCH_REGISTRIES`. `RegisterAgent` gives a known machine new access only with its current token or after
+  `ResetAgent`. Agents need HTTPS (`model.SecureServer`, `Config.trusted` for self-updates). Password checks go through
+  `Server.attempt` (counts before checking). Windows: `agent.EnsureDataDir` owns `C:\ProgramData\PK95Patch`.
+- Dashboard (`PAGES["/"]`, `outlookRow`, `OPEN_PARTS`, `updClass`): built like PK95 Monitoring's – badges (`.sbadge`, filter the
+  table), small fields (`.otile`), tables `.dash-tab.pt-tab` with common column widths. A client stands once in "Offene
+  Punkte", in the first part that fits. The CSS section "dashboard" is a copy; own rules (`.pt-tab`, `.sbadge.info`,
+  `.outlook.four`) are at the end of `style.css`. `/api/overview` carries the events of the last 24 hours.
+- Important packages (`PAGES["/software"]`): a chosen program is split into blocks per version and source package (`blocks`,
+  `swPkgs`, `swOrigin`). "aktuell" only when apt holds nothing back: `SoftwareEntry.Kept`/`Holds` → `swUpdate` "zurückgehalten".
+- Package history (`internal/core/pkglog.go`, table `pkg_events`, `/api/hosts/{id}/changes`): scans and upgrades report `@@pkglog`
+  (`pk_pkglog`: dpkg.log + apt/history.log, rpm INSTALLTIME; `Pk-PkgLog`: Windows Update history) from `JobParams.Since` on, the
+  first time up to 400 days back. "PK95 Patch" is decided by the server only (`madeBy`: time inside one of its jobs and our apt
+  options / Windows client name), never by the client; `ownChanges` removes foreign changes from `job.Changes`. What no log
+  tells comes from comparing inventories (source `scan`, `Since` = earliest time). Job times are stamped with `time.Now`, not
+  `c.now`. Kept 2 years. UI: tab "Verlauf", views `#history` (packages) and `#jobs`. Tests: PK95_TEST_LOG, `history.json`.
+- Self-update of the server (`internal/selfupdate`, `internal/core/update.go`, `/api/update`): the server process must never get
+  write access to its own program. It writes `<data>/update/request.json`; the root helper (`pk95patch update-helper run`, path
+  unit) trusts nothing from the data directory but a version number, fetches `release.json` + `.sig` itself (Ed25519,
+  `selfupdate.Keys`; empty = no source), accepts only newer versions, swaps agents and program, waits for
+  `started.json` (version + MainPID) and restores the previous version otherwise. `StateDir` belongs to root. Migrations must stay
+  readable for the previous version (the database is not rolled back). While an update is under way `EnqueueUntil` returns
+  `ErrUpdating` and the tick rests. Releases: `make release` (signs; publishing is separate). `Base`, `Keys`, `StateDir` can be
+  set with `-ldflags -X` for an end-to-end test. Unknown arguments of `pk95patch` end with usage, never start a server.
+- Not yet done: PK95 Core mode (app protocol v1, `/core/*`) multiple users.

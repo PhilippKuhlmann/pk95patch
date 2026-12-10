@@ -1,0 +1,23 @@
+# PK95 Patch
+#
+#   docker compose up -d
+#   docker compose logs pk95patch     # setup code for the first login
+#   https://<host>:8445
+#
+# TZ decides the time zone of the maintenance windows.
+services:
+  pk95patch:
+    image: ghcr.io/philippkuhlmann/pk95patch:latest
+    container_name: pk95patch
+    restart: unless-stopped
+    ports:
+      - "8445:8445"
+    volumes:
+      - pk95patch-data:/data
+    environment:
+      TZ: Europe/Berlin
+      # PK95PATCH_PUBLIC_URL: https://patch.example.de:8445   # address the agents use
+      # PK95PATCH_INSTANCE: Muster GmbH
+
+volumes:
+  pk95patch-data:

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "go build -o pk95patch . && mkdir -p data/demo dist/agents && PK95PATCH_DEMO=1 PK95PATCH_NO_TLS=1 PK95PATCH_LISTEN=127.0.0.1:18098 PK95PATCH_DATA_DIR=data/demo PK95PATCH_AGENT_DIR=dist/agents ./pk95patch"],
+      "port": 18098
+    }
+  ]
+}
