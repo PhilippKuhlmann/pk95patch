@@ -16,11 +16,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: make check
@@ -30,8 +30,8 @@ jobs:
   install:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: Install, update and roll back with systemd
@@ -46,8 +46,8 @@ jobs:
     env:
       PUSH: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/metadata-action@v5
+      - uses: actions/checkout@v7
+      - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/philippkuhlmann/pk95patch
@@ -55,9 +55,9 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         if: env.PUSH == 'true'
         with:
           registry: ghcr.io
@@ -66,11 +66,11 @@ jobs:
       - name: Build and start once
         run: |
           docker buildx build --load --build-arg VERSION=0.0.0 -t pk95patch:test .
-          docker run -d --name t -p 8445:8445 pk95patch:test
+          docker run -d --name pk95test -p 8445:8445 pk95patch:test
           for i in $(seq 30); do curl -fsSk https://127.0.0.1:8445/api/session && break; sleep 1; done
           curl -fsSk https://127.0.0.1:8445/api/session
-          docker exec t ls /opt/pk95patch/agents | grep -c . | grep -qx 4
-      - uses: docker/build-push-action@v6
+          docker exec pk95test ls /opt/pk95patch/agents | grep -c . | grep -qx 4
+      - uses: docker/build-push-action@v7
         if: env.PUSH == 'true'
         with:
           context: .
