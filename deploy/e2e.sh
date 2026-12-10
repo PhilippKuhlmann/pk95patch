@@ -24,6 +24,7 @@ publish() { # version overlay
 		echo "agent $1" > "$d/pk95patch-agent-linux-$a"
 		echo "agent $1" > "$d/pk95patch-agent-windows-$a.exe"
 	done
+	rm "$d/pk95patch-linux-$arch" # go build replaces only programs
 	CGO_ENABLED=0 go build -overlay "$W/$2.json" -ldflags "$X -X main.version=$1" -o "$d/pk95patch-linux-$arch" .
 	go run -ldflags "$X" ./cmd/pk95patch-release sign -version "$1" -key "$W/key" "$d"
 	ln -sfn "../download/v$1" "$site/latest/download"
