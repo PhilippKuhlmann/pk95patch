@@ -3,6 +3,8 @@
 Updates für Linux- und Windows-Clients an einer Stelle: sehen, was offen ist, nach festen Regeln im Wartungsfenster
 installieren und nachweisen, was wann aktualisiert wurde. Läuft auf einem eigenen Server, ohne Cloud und ohne Konto.
 
+Teil von PK95, mehr auf [pk95.de](https://pk95.de/produkte/patch/).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/uebersicht-dunkel.webp">
   <img alt="Übersicht: Zustand aller Clients, offene Updates, Sicherheitslücken und nächste Installation" src="docs/screenshots/uebersicht.webp">
