@@ -731,8 +731,53 @@ func (s *Server) agentAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "Token ungültig.")
 			return
 		}
+		release, ok := s.agentTake(id)
+		if !ok {
+			w.Header().Set("Retry-After", "10")
+			writeErr(w, http.StatusTooManyRequests, "Zu viele Anfragen dieses Agents.")
+			return
+		}
+		defer release()
 		next(w, r.WithContext(context.WithValue(r.Context(), hostKey{}, id)))
 	}
+}
+
+// An agent polls, sends its log every 4 s and posts a result: a few requests at a time and about
+// one a second are plenty. More would only let one client keep the database busy for all.
+const (
+	agentBurst    = 30 // requests in a row
+	agentRefill   = 1  // per second
+	agentInFlight = 4  // at the same time (poll, progress, result; an old poll ending)
+)
+
+type agentRate struct {
+	tokens   float64
+	last     time.Time
+	inFlight int
+}
+
+// agentTake admits a request of an agent host; release ends it.
+func (s *Server) agentTake(id string) (release func(), ok bool) {
+	s.agentMu.Lock()
+	defer s.agentMu.Unlock()
+	now := time.Now()
+	a := s.agentLim[id]
+	if a == nil {
+		a = &agentRate{tokens: agentBurst, last: now}
+		s.agentLim[id] = a
+	}
+	a.tokens = min(agentBurst, a.tokens+now.Sub(a.last).Seconds()*agentRefill)
+	a.last = now
+	if a.tokens < 1 || a.inFlight >= agentInFlight {
+		return nil, false
+	}
+	a.tokens--
+	a.inFlight++
+	return func() {
+		s.agentMu.Lock()
+		defer s.agentMu.Unlock()
+		a.inFlight--
+	}, true
 }
 
 func (s *Server) poll(w http.ResponseWriter, r *http.Request) {
@@ -842,8 +887,13 @@ func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
 func (s *Server) telegramChats(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token string `json:"token"`
+		Code  string `json:"code"`
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if !notify.TelegramCodeOK(req.Code) {
+		writeErr(w, http.StatusBadRequest, "Code fehlt – Seite neu laden.")
 		return
 	}
 	token := strings.TrimSpace(req.Token)
@@ -856,7 +906,7 @@ func (s *Server) telegramChats(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	chats, err := notify.TelegramChats(ctx, token)
+	chats, err := notify.TelegramChatsWith(ctx, token, req.Code)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return

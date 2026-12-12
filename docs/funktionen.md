@@ -18,7 +18,8 @@ Zurück zur [README](../README.md).
 - **Automatisch installieren über Update-Richtlinien:** Jeder Client gehört zu einer Richtlinie: *Nur melden*,
   *Sicherheitsupdates* oder *Alle Updates*; Wartungsfenster (Wochentage, Beginn, Dauer – auch über Mitternacht);
   Neustart *nie* oder *wenn erforderlich*; Ausschlüsse mit Mustern (`mysql-*`, `linux-image-*`); Updates
-  zurückhalten, bis sie *n* Tage bekannt sind. Pro Fenster einmal: frische Prüfung, dann Installation, dann ggf.
+  zurückhalten, bis sie *n* Tage bekannt sind (installiert wird genau die abgewartete Version; eine seit der Prüfung
+  erschienene neuere wartet auf den nächsten Lauf). Pro Fenster einmal: frische Prüfung, dann Installation, dann ggf.
   Neustart und erneute Prüfung. Neue Clients landen in „Standard“ (*Nur melden*).
 - **Von Hand:** prüfen, Sicherheits-/alle/ausgewählte Updates installieren, neu starten – einzeln oder für
   mehrere Clients auf einmal. apt behält lokale Konfigurationsdateien (`--force-confold`), installiert nur
@@ -71,7 +72,9 @@ Zurück zur [README](../README.md).
   Compose-Projekt/-Dienst). PK95 Patch fragt die Registry (Docker Hub, ghcr.io, quay.io …, anonym per HEAD, 6 h
   zwischengespeichert, nur bei erlaubten Online-Abfragen) nach dem aktuellen Digest des Tags und zeigt Container mit
   neuerem Image. Compose-Dienste lassen sich per Auswahl aktualisieren (`docker compose pull` + `up -d --no-deps`, danach
-  Prüfung, ob der Container läuft); mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal
+  Prüfung, ob der Container läuft) – nur wenn Projektverzeichnis (samt aller übergeordneten Ordner), Compose-Dateien und
+  `.env` root oder einem Mitglied der Gruppe `docker` gehören und für niemanden sonst beschreibbar sind, denn
+  `docker compose` läuft als root; mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal
   gebaute Images: „nicht prüfbar“.
 - **Update-Sperren** (*Update-Sperren*, Schloss in der Update-Liste): ein Update sperren – ein Paket oder Muster
   (`php8.4-*`), eine Version (`8.4.24` sperrt alle Builds davon, nicht 8.4.25) oder alle Versionen; für alle Clients,
@@ -95,9 +98,10 @@ Zurück zur [README](../README.md).
   All-in-One (Mastercontainer). Neue Versionen meldet die Anwendung selbst (WP-CLI, `occ update:check`), sonst
   endoflife.date; bei AIO zählen die Images seiner Container. Aktualisieren (von Hand, Umfang „nur die Anwendung“ oder
   „mit Plugins, Themes bzw. Apps“) läuft immer als Eigentümer der Dateien, nie als root (Dateien von root: nicht
-  möglich) und nur, wenn niemand sonst den Code ändern kann: Das Verzeichnis, alle übergeordneten Ordner und die
-  wichtigen Dateien müssen root oder dem Eigentümer gehören und dürfen nicht für alle beschreibbar sein – sonst zeigt
-  PK95 Patch die Anwendung nur an. WordPress mit WP-CLI nach einer Datenbank-Sicherung (`/var/backups/pk95patch/wordpress`, die letzten drei;
+  möglich) und nur, wenn niemand sonst den Code ändern kann: Das Verzeichnis, alle übergeordneten Ordner und alles
+  darin (Plugins, Themes, Apps; Uploads und Nextcloud-Daten ausgenommen) müssen root oder dem Eigentümer gehören und
+  dürfen nur für ihn bzw. seine Gruppe beschreibbar sein – sonst zeigt PK95 Patch die Anwendung nur an. Eine
+  Aktualisierung darf insgesamt 40 Minuten (WordPress) bzw. 90 Minuten (Nextcloud) dauern. WordPress mit WP-CLI nach einer Datenbank-Sicherung (`/var/backups/pk95patch/wordpress`, die letzten drei;
   fehlt WP-CLI, wird es von wp-cli.org geladen und gegen die veröffentlichte SHA-512 geprüft), Nextcloud mit dem
   eigenen Updater (`updater.phar --no-interaction`, danach `occ status`), AIO über `daily-backup.sh` im Mastercontainer
   (`AUTOMATIC_UPDATES`, wahlweise mit seiner Borg-Sicherung; danach Prüfung, ob der Nextcloud-Container läuft).
@@ -116,8 +120,8 @@ Zurück zur [README](../README.md).
 - **Client-Liste für viele Clients**: eine Zeile je Client, sortierbare Spalten, Gruppen nach Standort, Richtlinie,
   Zustand oder System mit Zustandsleiste, einzeln oder alle einklappbar; das Kästchen im Gruppenkopf wählt die Gruppe.
 - **Rollout-Ringe**: eine Richtlinie „kommt nach“ einer anderen – sie installiert eine Version erst, wenn sie dort seit
-  N Tagen erfolgreich installiert ist (Pakete, die es dort nicht gibt: N Tage nach Erscheinen). Schlägt im früheren
-  Ring eine Installation fehl, wartet der spätere.
+  N Tagen erfolgreich installiert ist (Pakete, die es dort nicht gibt: N Tage nach Erscheinen) – genau diese Version,
+  eine neuere wartet. Schlägt im früheren Ring eine Installation fehl, wartet der spätere.
 - **Distributions-Upgrade** (Debian 11 → 12, 12 → 13; von Hand auf der Client-Seite): erst eine Prüfung, die nichts
   ändert (freier Platz, `dpkg --audit`, gesperrte Pakete, ob jede Paketquelle die neue Version anbietet – mit
   temporären Paketlisten getestet), dann das Upgrade: Paketquellen sichern (`/var/backups/pk95patch-release-…`),
@@ -132,14 +136,18 @@ Zurück zur [README](../README.md).
   mit kurzem Neustart, HA-Gäste über den HA-Manager, über `pvesh` vom Knoten selbst aus), neu starten (nur wenn
   nötig), warten bis Quorum und Ceph wieder gesund sind, Gäste zurückmigrieren, `noout` aufheben. Alternativ
   *ohne Verschieben*: Proxmox fährt die Gäste beim Neustart herunter und startet die mit „onboot“ wieder. Vorher
-  eine Vorschau mit Reihenfolge, Migrationszielen und Hindernissen (kein Quorum, Ceph nicht gesund, 2 Knoten ohne
+  eine Vorschau mit Reihenfolge, Migrationszielen und Hindernissen (Knoten melden verschiedene Knotenlisten, kein
+  Quorum, Ceph nicht gesund, 2 Knoten ohne
   QDevice mit HA, zu wenige Knoten online). Bei jedem Problem hält der Plan an: fortsetzen, Schritt überspringen
   oder abbrechen. Knoten ohne Agent dienen nur als Ziel. Während ein Plan läuft, lässt die Richtlinie die Knoten in Ruhe.
 - **Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook (Code aus PK95 Monitoring): Auslöser
   einzeln wählbar (fehlgeschlagene Installation, Client nicht erreichbar, Agent offline/wieder da, Neustart
   fehlgeschlagen oder zurückgestellt, neue kritische behebbare Lücke, Support-Ende, geänderter SSH-Host-Schlüssel,
   verpasste Frist …). Alles innerhalb von 30 Sekunden geht gebündelt als eine Nachricht raus. Dazu ein täglicher
-  oder wöchentlicher Bericht (Vorschau unter *Einstellungen*).
+  oder wöchentlicher Bericht (Vorschau unter *Einstellungen*). Telegram: „Chat-ID ermitteln“ nennt einen Code, den man
+  dem Bot schickt (`/pk95 <code>`, bei Gruppen in die Gruppe) – nur Chats mit diesem Code werden angeboten. Gespeicherte
+  Passwörter und Tokens bleiben nur für dasselbe Ziel erhalten: Wer SMTP-Server, -Benutzer, Webhook-Adresse oder -Art
+  ändert, gibt sie neu ein. Gotify bekommt das Token im Header `X-Gotify-Key`.
 - **Patch-Bericht als PDF** pro Monat: Installationen, aktualisierte Pakete je Client (vorher/nachher), Neustarts,
   Dienst-Neustarts, offene Punkte und der aktuelle Stand – zum Herunterladen (*Aufträge*) und auf Wunsch am 1. des
   Monats automatisch per Mail/Telegram.

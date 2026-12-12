@@ -82,6 +82,19 @@ func tgJSON(ctx context.Context, token, method string, payload any, out any) err
 // TelegramChats returns the chats that recently wrote to the bot or added it, so the chat id
 // does not have to be looked up by hand.
 func TelegramChats(ctx context.Context, token string) ([]TelegramChat, error) {
+	return TelegramChatsWith(ctx, token, "")
+}
+
+// TelegramCodeOK reports whether code has the form the chat picker uses ("pk95-" and 8 letters or
+// digits).
+func TelegramCodeOK(code string) bool { return tgCodeRe.MatchString(code) }
+
+var tgCodeRe = regexp.MustCompile(`^pk95-[a-z0-9]{8}$`)
+
+// TelegramChatsWith is TelegramChats, limited to the chats in which a message contains code when
+// code is set. Anyone who knows the bot's name can write to it; the code proves that the chat is
+// the operator's (he sends the code the page shows him).
+func TelegramChatsWith(ctx context.Context, token, code string) ([]TelegramChat, error) {
 	type chat struct {
 		ID        int64  `json:"id"`
 		Type      string `json:"type"`
@@ -91,7 +104,8 @@ func TelegramChats(ctx context.Context, token string) ([]TelegramChat, error) {
 		LastName  string `json:"last_name"`
 	}
 	type withChat struct {
-		Chat chat `json:"chat"`
+		Chat chat   `json:"chat"`
+		Text string `json:"text"`
 	}
 	var updates []struct {
 		Message           *withChat `json:"message"`
@@ -111,7 +125,7 @@ func TelegramChats(ctx context.Context, token string) ([]TelegramChat, error) {
 	for i := len(updates) - 1; i >= 0; i-- { // newest first
 		u := updates[i]
 		for _, w := range []*withChat{u.Message, u.EditedMessage, u.ChannelPost, u.EditedChannelPost, u.MyChatMember} {
-			if w == nil || w.Chat.ID == 0 || seen[w.Chat.ID] {
+			if w == nil || w.Chat.ID == 0 || seen[w.Chat.ID] || (code != "" && !strings.Contains(w.Text, code)) {
 				continue
 			}
 			seen[w.Chat.ID] = true

@@ -61,8 +61,12 @@ pk_upd_wp() {
 	mkdir -p "$uwb/wordpress" && chmod 700 "$uwb" "$uwb/wordpress"
 	uwk=$(printf '%s' "$uwp" | tr '/' '_')
 	uwbf="$uwb/wordpress/wp$uwk-$(date +%Y%m%d-%H%M%S).sql"
+	# the owner's code (wp-config.php, plugins) runs in every call: all of them together get
+	# 40 minutes, so one site cannot hold the client's job slot (and its package window)
+	PK_END=$(($(date +%s) + ${PK95_TEST_APP_BUDGET:-2400}))
 	log "$uwt: Datenbank sichern …"
-	if ! pk_wp "$uwo" "$uwp" db export - --skip-plugins --skip-themes >"$uwbf" || [ ! -s "$uwbf" ]; then
+	if ! pk_wp "$uwo" "$uwp" db export - --skip-plugins --skip-themes >"$uwbf" 2>/dev/null </dev/null || [ ! -s "$uwbf" ]; then
+		PK_END=
 		rm -f "$uwbf"
 		pk_appres "$uwt" failed "Sicherung der Datenbank schlug fehl – nichts geändert" "$uwf"
 		return 1
@@ -72,6 +76,7 @@ pk_upd_wp() {
 	ls -1t "$uwb/wordpress/wp$uwk-"*.sql* 2>/dev/null | tail -n +4 | while read -r uwold; do rm -f "$uwold"; done
 	log "$uwt: WordPress aktualisieren …"
 	if ! pk_run pk_wp "$uwo" "$uwp" core update; then
+		PK_END=
 		pk_appres "$uwt" failed "wp core update schlug fehl (Sicherung: $uwbf)" "$uwf" "$(pk_wpver "$uwp")"
 		return 1
 	fi
@@ -87,7 +92,16 @@ pk_upd_wp() {
 	fi
 	uwto=$(pk_wpver "$uwp")
 	# does the site still load (with its plugins)?
-	if ! PK_TO=120 pk_wp "$uwo" "$uwp" option get home >/dev/null; then
+	uwok=1
+	PK_TO=120 pk_wp "$uwo" "$uwp" option get home >/dev/null 2>&1 </dev/null || uwok=
+	uwlate=
+	[ "$(date +%s)" -lt "$PK_END" ] || uwlate=1
+	PK_END=
+	if [ -n "$uwlate" ]; then
+		pk_appres "$uwt" failed "Abgebrochen: die Website brauchte länger als 40 Minuten – Sicherung: $uwbf" "$uwf" "$uwto"
+		return 1
+	fi
+	if [ -z "$uwok" ]; then
 		pk_appres "$uwt" failed "WordPress lädt nach dem Update nicht – Sicherung: $uwbf" "$uwf" "$uwto"
 		return 1
 	fi
@@ -123,15 +137,20 @@ pk_upd_nc() {
 		pk_appres "$unt" failed "Nextcloud steht im Wartungsmodus – bitte erst prüfen" "$unf"
 		return 1
 	fi
+	# the owner's code runs in every call: all of them together get 90 minutes (the updater
+	# copies and backs up the whole installation)
+	PK_END=$(($(date +%s) + ${PK95_TEST_APP_BUDGET:-5400}))
 	unx=$(cd "$unp" && pk_ask 120 pk_as "$uno" php "$unp/occ" update:check)
 	unnew=$(printf '%s\n' "$unx" | sed -n 's/^Nextcloud \([0-9][0-9.]*\) is available.*/\1/p' | head -n 1)
 	if [ -n "$unnew" ]; then
 		if [ ! -f "$unp/updater/updater.phar" ]; then
+			PK_END=
 			pk_appres "$unt" failed "updater/updater.phar fehlt" "$unf"
 			return 1
 		fi
 		log "$unt: Nextcloud $unf → $unnew (Updater mit eigener Sicherung) …"
 		if ! (cd "$unp" && pk_run pk_as "$uno" php "$unp/updater/updater.phar" --no-interaction); then
+			PK_END=
 			pk_appres "$unt" failed "Der Nextcloud-Updater schlug fehl (siehe Protokoll)" "$unf" "$(pk_ncver "$unp")"
 			return 1
 		fi
@@ -145,6 +164,13 @@ pk_upd_nc() {
 	fi
 	unst=$(cd "$unp" && pk_ask 120 pk_as "$uno" php "$unp/occ" status --output=json)
 	unto=$(pk_ncver "$unp")
+	unlate=
+	[ "$(date +%s)" -lt "$PK_END" ] || unlate=1
+	PK_END=
+	if [ -n "$unlate" ]; then
+		pk_appres "$unt" failed "Abgebrochen: Nextcloud brauchte länger als 90 Minuten (siehe Protokoll)" "$unf" "$unto"
+		return 1
+	fi
 	case $unst in
 	*'"maintenance":false'*'"needsDbUpgrade":false'*) ;;
 	*)

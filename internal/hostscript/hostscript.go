@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"pk95patch/internal/model"
 )
@@ -117,6 +118,15 @@ var namePattern = regexp.MustCompile(`^[A-Za-z0-9*?][A-Za-z0-9.+_:~*?-]{0,127}$`
 
 var blockVersionPattern = regexp.MustCompile(`^([0-9A-Za-z][0-9A-Za-z.+~-]{0,63})?$`)
 
+// pinVersionPattern: a complete package version (epoch allowed).
+var pinVersionPattern = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+~:_-]{0,127}$`)
+
+// ValidPin: "name@version" for JobParams.Pin.
+func ValidPin(s string) bool {
+	name, ver, ok := strings.Cut(s, "@")
+	return ok && ValidName(name) && !strings.ContainsAny(name, "*?") && pinVersionPattern.MatchString(ver)
+}
+
 // ValidBlockVersion: a version (without epoch) a block may name; "" = every version.
 func ValidBlockVersion(s string) bool { return blockVersionPattern.MatchString(s) }
 
@@ -175,6 +185,11 @@ func Timeout(kind string) int {
 func Validate(kind string, p model.JobParams) error {
 	if p.Since < 0 {
 		return errors.New("ungültiger Zeitpunkt")
+	}
+	// The builders put values into single-quoted shell and PowerShell strings. Whatever the job
+	// kind checks below, no value may carry a quote or a control character.
+	if err := plainParams(p); err != nil {
+		return err
 	}
 	switch kind {
 	case model.JobScan, model.JobReboot:
@@ -276,8 +291,13 @@ func Validate(kind string, p model.JobParams) error {
 	if p.Winget != "" && p.Winget != "always" && p.Winget != "never" {
 		return fmt.Errorf("unbekannte winget-Einstellung %q", p.Winget)
 	}
-	if len(p.Packages) > MaxNames || len(p.Exclude) > MaxNames || len(p.Remove) > MaxNames || len(p.Block) > MaxNames {
+	if len(p.Packages) > MaxNames || len(p.Exclude) > MaxNames || len(p.Remove) > MaxNames || len(p.Block) > MaxNames || len(p.Pin) > MaxNames {
 		return errors.New("zu viele Pakete")
+	}
+	for _, b := range p.Pin {
+		if !ValidPin(b) {
+			return fmt.Errorf("ungültige Version %q", b)
+		}
 	}
 	for _, b := range p.Block {
 		pat, ver, ok := strings.Cut(b, "@")
@@ -288,6 +308,23 @@ func Validate(kind string, p model.JobParams) error {
 	for _, n := range append(append(append([]string{}, p.Packages...), p.Exclude...), p.Remove...) {
 		if !ValidName(n) {
 			return fmt.Errorf("ungültiger Paketname %q", n)
+		}
+	}
+	return nil
+}
+
+// plainParams rejects quotes (also the typographic ones PowerShell treats as quotes) and control
+// characters in every string of the parameters.
+func plainParams(p model.JobParams) error {
+	all := []string{p.Mode, p.Action, p.From, p.To, p.Winget}
+	for _, l := range [][]string{p.Packages, p.Exclude, p.Remove, p.Units, p.Moves, p.Disable, p.Block, p.Pin, p.Targets} {
+		all = append(all, l...)
+	}
+	for _, v := range all {
+		if strings.ContainsFunc(v, func(r rune) bool {
+			return r == '\'' || (r >= '\u2018' && r <= '\u201b') || r < 0x20 || r == 0x7f || unicode.IsControl(r)
+		}) {
+			return fmt.Errorf("ungültiges Zeichen in %q", v)
 		}
 	}
 	return nil
@@ -318,8 +355,8 @@ func BuildFor(goos, kind string, p model.JobParams) (string, error) {
 	}
 	if kind == model.JobUpgrade {
 		// validated above: the values contain no quotes, so single quotes are safe
-		fmt.Fprintf(&b, "PK95_MODE='%s'\nPK95_PACKAGES='%s'\nPK95_EXCLUDE='%s'\nPK95_ALLOW='%s'\nPK95_BLOCK='%s'\n", p.Mode,
-			strings.Join(p.Packages, " "), strings.Join(p.Exclude, " "), strings.Join(p.Remove, " "), strings.Join(p.Block, " "))
+		fmt.Fprintf(&b, "PK95_MODE='%s'\nPK95_PACKAGES='%s'\nPK95_EXCLUDE='%s'\nPK95_ALLOW='%s'\nPK95_BLOCK='%s'\nPK95_PIN='%s'\n", p.Mode,
+			strings.Join(p.Packages, " "), strings.Join(p.Exclude, " "), strings.Join(p.Remove, " "), strings.Join(p.Block, " "), strings.Join(p.Pin, " "))
 		if p.Restart {
 			b.WriteString("PK95_RESTART='1'\n")
 		}
@@ -344,7 +381,11 @@ func BuildFor(goos, kind string, p model.JobParams) (string, error) {
 		fmt.Fprintf(&b, "PK95_TARGETS='%s'\n", strings.Join(p.Targets, " "))
 	}
 	if kind == model.JobPVE {
-		fmt.Fprintf(&b, "PK95_ACTION='%s'\nPK95_MOVES='%s'\n", p.Action, strings.Join(p.Moves, " "))
+		moves := ""
+		if p.Action == model.PVEMigrate { // only migrations check and use the moves
+			moves = strings.Join(p.Moves, " ")
+		}
+		fmt.Fprintf(&b, "PK95_ACTION='%s'\nPK95_MOVES='%s'\n", p.Action, moves)
 	}
 	if kind == model.JobApp {
 		fmt.Fprintf(&b, "PK95_ACTION='%s'\nPK95_TARGETS='%s'\n", p.Action, strings.Join(p.Targets, " "))
@@ -731,13 +772,20 @@ func Sections(out string) map[string][]string {
 	for _, line := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		if strings.HasPrefix(line, "@@") && !strings.ContainsAny(line, " \t") {
 			cur = strings.TrimPrefix(line, "@@")
+			if len(cur) > 32 {
+				cur = "" // no section of ours: its lines are dropped
+				continue
+			}
 			if _, ok := secs[cur]; !ok {
 				secs[cur] = []string{}
 			}
 			continue
 		}
-		if cur == "" {
+		if cur == "" || len(secs[cur]) >= sectionCap(cur) {
 			continue
+		}
+		if len(line) > maxLine {
+			line = strings.ToValidUTF8(line[:maxLine], "")
 		}
 		secs[cur] = append(secs[cur], line)
 	}
@@ -748,6 +796,25 @@ func Sections(out string) map[string][]string {
 		secs[k] = v
 	}
 	return secs
+}
+
+// The output comes from the client, which is not trusted: no line and no list may grow without
+// bound (the server keeps them in the host state and builds its views from them).
+const maxLine = 2048
+
+// sectionCap: the most lines of a section that are read.
+func sectionCap(name string) int {
+	switch name {
+	case "installed", "pkglog":
+		return 60000
+	case "upgradable", "advisories", "fullplan", "plan", "skipped", "held", "keptback", "removals", "release":
+		return 20000
+	case "guests", "sources":
+		return 5000
+	case "docker", "dockerupd":
+		return 2000
+	}
+	return 500 // apps, hooks, restart, pvenodes, … and anything else
 }
 
 func nonEmpty(lines []string) []string {
@@ -1208,6 +1275,9 @@ func buildWindows(kind string, p model.JobParams) (string, error) {
 	drivers := "0"
 	if p.Drivers {
 		drivers = "1"
+	}
+	if kind != model.JobUpgrade { // only upgrades use these; never pass on what another kind did not check
+		p.Mode, p.Packages, p.Exclude, p.Block, p.Winget = "", nil, nil, nil, ""
 	}
 	fmt.Fprintf(&b, "$PK95_MODE = '%s'\n$PK95_PACKAGES = '%s'\n$PK95_EXCLUDE = '%s'\n$PK95_BLOCK = '%s'\n$PK95_COUNTDOWN = '%d'\n$PK95_DRIVERS = '%s'\n$PK95_WINGET = '%s'\n",
 		p.Mode, strings.Join(p.Packages, " "), strings.Join(p.Exclude, " "), strings.Join(p.Block, " "), p.Countdown, drivers, p.Winget)

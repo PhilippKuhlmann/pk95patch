@@ -108,6 +108,13 @@ func TestTextHelpers(t *testing.T) {
 			t.Errorf("line too wide: %q", l)
 		}
 	}
+	// long texts from clients stay linear (audit 12/2026): 200 000 characters in well under a second
+	long := strings.Repeat("x", 200000)
+	start := time.Now()
+	lines := wrap(long, 10, false, 60)
+	if f := fit(long, 10, false, 60); time.Since(start) > 2*time.Second || len(lines) < 1000 || width(f, 10, false) > 60 || strings.Join(lines, "") != long {
+		t.Errorf("long text: %d lines in %v", len(lines), time.Since(start))
+	}
 	if got := string(winAnsi("a→b €")); got != "a->b \x80" {
 		t.Errorf("winAnsi = %q", got)
 	}

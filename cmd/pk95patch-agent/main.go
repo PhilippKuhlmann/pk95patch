@@ -80,12 +80,15 @@ type installArgs struct {
 func parseInstall(args []string) (installArgs, error) {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	server := fs.String("server", "", "Server-URL, z. B. https://patch.example:8445")
-	key := fs.String("key", "", "Anmeldeschlüssel aus der Weboberfläche")
+	key := fs.String("key", "", "Anmeldeschlüssel aus der Weboberfläche (besser: Umgebungsvariable PK95PATCH_KEY – die Befehlszeile sehen alle Benutzer)")
 	fingerprint := fs.String("fingerprint", "", "SHA-256-Fingerprint des Serverzertifikats (selbstsigniert)")
 	insecure := fs.Bool("insecure", false, "Zertifikat nicht prüfen (nur zum Testen)")
 	keepWU := fs.Bool("keep-windows-update", false, "Windows: Einstellungen von Windows Update nicht ändern")
 	_ = fs.Parse(args)
 	a := installArgs{server: strings.TrimRight(strings.TrimSpace(*server), "/"), key: strings.TrimSpace(*key), insecure: *insecure, keepWU: *keepWU}
+	if a.key == "" {
+		a.key = strings.TrimSpace(os.Getenv("PK95PATCH_KEY"))
+	}
 	if u, err := url.Parse(a.server); a.server == "" || err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return a, errors.New("--server muss eine URL sein, z. B. https://patch.example:8445")
 	}

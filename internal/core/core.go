@@ -123,23 +123,27 @@ type Core struct {
 	// Registry resolves image digests (Docker container updates).
 	Registry Registry
 
-	mu        sync.Mutex
-	settings  Settings
-	waiters   map[string]chan struct{} // agent long polls per host: closed when a job arrives
-	polls     map[string]chan struct{} // the newest poll per host: closed when a newer one starts
-	risks     map[string]Risk          // cache of the risk objects (they are large)
-	updErr    map[string]string        // last self-update error per agent host
-	alerts    alerter
-	seen      map[string]int64 // agent host → last poll (unix), persisted lazily
-	refused   map[string]int64 // agent host → last report of a refused registration (unix)
-	localBusy map[string]bool  // hosts with a server-side runner (SSH, demo)
-	riskQ     chan string
-	riskWant  map[string]bool
-	hostMu    sync.Mutex            // serializes read-modify-write of host and state objects
-	planMu    sync.Mutex            // serializes the patch plans (advancePlans)
-	updMu     sync.Mutex            // serializes changes of the update state (update.go)
-	freezes   []model.Freeze        // cache of the freeze periods (nil = load)
-	rings     map[string]*ringState // rollout rings: what an earlier policy proved (per policy id)
+	mu       sync.Mutex
+	settings Settings
+	waiters  map[string]chan struct{} // agent long polls per host: closed when a job arrives
+	polls    map[string]chan struct{} // the newest poll per host: closed when a newer one starts
+	risks    map[string]Risk          // cache of the risk objects (they are large)
+	updErr   map[string]string        // last self-update error per agent host
+	alerts   alerter
+	seen     map[string]int64 // agent host → last poll (unix), persisted lazily
+	// agent host → when the version last changed / an update error was last reported (unix): the
+	// values come from the client, which must not fill the events with them
+	verAt, updErrAt map[string]int64
+	progAt          map[int64]time.Time // job → last stored progress of an agent
+	refused         map[string]int64    // agent host → last report of a refused registration (unix)
+	localBusy       map[string]bool     // hosts with a server-side runner (SSH, demo)
+	riskQ           chan string
+	riskWant        map[string]bool
+	hostMu          sync.Mutex            // serializes read-modify-write of host and state objects
+	planMu          sync.Mutex            // serializes the patch plans (advancePlans)
+	updMu           sync.Mutex            // serializes changes of the update state (update.go)
+	freezes         []model.Freeze        // cache of the freeze periods (nil = load)
+	rings           map[string]*ringState // rollout rings: what an earlier policy proved (per policy id)
 
 	now func() time.Time
 }
@@ -833,8 +837,9 @@ func (c *Core) AgentSeen(hostID, version string) {
 	c.mu.Lock()
 	last := c.seen[hostID]
 	c.seen[hostID] = now
+	verAt := c.verAt[hostID]
 	c.mu.Unlock()
-	if now-last < 120 && version == "" {
+	if now-last < 120 && (version == "" || now-verAt < 600) {
 		return
 	}
 	c.hostMu.Lock()
@@ -852,6 +857,14 @@ func (c *Core) AgentSeen(hostID, version string) {
 		h.AgentVersion = clipStr(version, 40)
 	}
 	_ = c.St.Put(kindHost, hostID, h)
+	if old != h.AgentVersion {
+		c.mu.Lock()
+		if c.verAt == nil {
+			c.verAt = map[string]int64{}
+		}
+		c.verAt[hostID] = now
+		c.mu.Unlock()
+	}
 	if old != "" && version != "" && old != h.AgentVersion {
 		c.Event("info", h.Name, "Agent aktualisiert", "Version "+old+" → "+h.AgentVersion)
 		c.mu.Lock()
@@ -867,10 +880,17 @@ func (c *Core) AgentUpdateFailed(hostID, msg string) {
 	if c.updErr == nil {
 		c.updErr = map[string]string{}
 	}
-	same := c.updErr[hostID] == msg
+	if c.updErrAt == nil {
+		c.updErrAt = map[string]int64{}
+	}
+	now := c.now().Unix()
+	quiet := c.updErr[hostID] == msg || now-c.updErrAt[hostID] < 3600 // at most one per hour
 	c.updErr[hostID] = msg
+	if !quiet {
+		c.updErrAt[hostID] = now
+	}
 	c.mu.Unlock()
-	if same {
+	if quiet {
 		return
 	}
 	if h, err := c.Host(hostID); err == nil {

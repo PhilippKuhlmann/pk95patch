@@ -145,6 +145,10 @@ func TestPolicyParams(t *testing.T) {
 	if n != 2 || p.Mode != model.ModePackages || !slices.Equal(p.Packages, []string{"openssl", "curl"}) {
 		t.Errorf("delay: %+v %d", p, n) // nginx is only one day old
 	}
+	// exactly the versions that waited long enough (audit 12/2026)
+	if !slices.Equal(p.Pin, []string{"openssl@2", "curl@2"}) {
+		t.Errorf("pin = %v", p.Pin)
+	}
 }
 
 func TestPolicyRunInWindow(t *testing.T) {
@@ -575,6 +579,15 @@ func TestNotifications(t *testing.T) {
 	if c.Settings().Notify.HookToken != "geheim" {
 		t.Error("secret lost")
 	}
+	// the stored secret never follows a new destination (audit 12/2026)
+	other := n
+	other.HookURL = "https://elsewhere.example/hook"
+	if errs, _ := c.SaveNotify(other); errs["hook_token"] == "" || c.Settings().Notify.HookURL != hook.URL {
+		t.Errorf("token followed a new URL: %v", errs)
+	}
+	if err := c.TestNotify(context.Background(), other.Settings); err == nil || strings.Contains(err.Error(), "geheim") {
+		t.Errorf("test with a new URL: %v", err)
+	}
 	ns := c.Settings().Notify
 	if !ns.Wants("upgrade_failed") || !ns.Wants("upgrade_ok") || ns.Wants("reboot_ok") {
 		t.Errorf("kinds: defaults and choices wrong")
@@ -810,8 +823,22 @@ func TestPVEPlan(t *testing.T) {
 		}
 	}
 
-	// standalone: only in place
+	// a client that only claims to belong to the cluster cannot make the plan less careful
+	// (audit 12/2026): its node list differs, and it is not in the list of the real members
 	solo := hostByName(t, c, "pvesolo")
+	saved := c.State(solo.ID)
+	c.UpdateStateForTest(solo.ID, func(s *core.HostState) {
+		pp := *s.Inv.PVE
+		pp.Cluster, pp.Node, pp.QDevice = "ceph-prod", "0fake", true
+		pp.Nodes = []hostscript.PVENode{{Name: "ceph01", Online: true}, {Name: "ceph02", Online: true}, {Name: "ceph03", Online: true}}
+		s.Inv.PVE = &pp
+	})
+	if pv, _ := c.PlanPreview("ceph-prod", core.PlanMigrate); !slices.ContainsFunc(pv.Blockers, func(b string) bool { return strings.Contains(b, "verschiedene Cluster-Daten") }) {
+		t.Errorf("fake member accepted: %v", pv.Blockers)
+	}
+	c.UpdateStateForTest(solo.ID, func(s *core.HostState) { *s = saved })
+
+	// standalone: only in place
 	if pv, _ := c.PlanPreview("host:"+solo.ID, core.PlanMigrate); len(pv.Blockers) == 0 {
 		t.Error("migrate on a standalone node allowed")
 	}

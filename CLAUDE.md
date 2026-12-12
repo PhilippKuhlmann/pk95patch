@@ -150,8 +150,19 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   queries via `pk_ask` (output through a file), user files only via `pk_head`. docker.sh ignores Compose labels that come
   from the image (`pk_compose_made`). `registry.New` reaches public HTTPS addresses only, internal ones need
   `PK95PATCH_REGISTRIES`. `RegisterAgent` gives a known machine new access only with its current token or after
-  `ResetAgent`. Agents need HTTPS (`model.SecureServer`, `Config.trusted` for self-updates). Password checks go through
-  `Server.attempt` (counts before checking). Windows: `agent.EnsureDataDir` owns `C:\ProgramData\PK95Patch`.
+  `ResetAgent`. Agents need HTTPS (`model.SecureServer`; self-updates only over https, never plain-HTTP localhost:
+  `Config.trusted`). Password checks go through `Server.attempt` (counts before checking; IPv6 per /64, table capped).
+  Windows: `agent.EnsureDataDir` owns `C:\ProgramData\PK95Patch` (moves it aside when an entry belongs to someone else).
+- Audit 12/2026: `hostscript.Validate` rejects quotes/control characters in every parameter of every kind (`plainParams`);
+  builders write only the fields of the job's kind. `Sections` caps lines (`maxLine`) and lists (`sectionCap`). Hook names
+  are sanitized (`pk_hook_name`, `Clean`); `pk_restart_list` takes only slices between system.slice and the service.
+  `pk_app_safe` checks the whole tree (`pk_tree_safe`); app updates have a total budget (`PK_END`). docker.sh runs
+  compose only on files of root/docker-group members (`pk_dc_trusted`). Policy runs with delay/ring pin versions
+  (`JobParams.Pin`, `pk_pinned`). Agent requests: `agentTake` (rate + in-flight per host); `ClaimJob` reads before it
+  locks; progress ≤ every 2 s; `Complete` returns store errors so agents redeliver. Notify secrets are refilled only
+  for the same destination (`cleanNotify`); Telegram chats need the page's code (`TelegramChatsWith`). The registry
+  guard checks resolved addresses behind a proxy too. PVE plan facts: node lists must agree, online/QDevice = all
+  members. The HTTP redirect port never serves the app. CI actions and base images are pinned by digest.
 - Dashboard (`PAGES["/"]`, `outlookRow`, `OPEN_PARTS`, `updClass`): built like PK95 Monitoring's – badges (`.sbadge`, filter the
   table), small fields (`.otile`), tables `.dash-tab.pt-tab` with common column widths. A client stands once in "Offene
   Punkte", in the first part that fits. The CSS section "dashboard" is a copy; own rules (`.pt-tab`, `.sbadge.info`,

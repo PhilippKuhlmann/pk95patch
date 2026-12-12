@@ -1342,10 +1342,10 @@ function unholdDialog(h, inv, after) {
   formDialog({
     title: `Sperre aufheben – ${h.name}`, ic: "lock",
     text: "Gesperrte Pakete (<code>apt-mark hold</code>) aktualisiert weder apt noch PK95 Patch. Oft wurde die Sperre absichtlich gesetzt, weil eine neue Version Probleme macht – dann besser lassen. Nach dem Aufheben prüft PK95 Patch den Client neu; installiert wird erst, wenn du es auslöst oder die Richtlinie es tut.",
-    fields: held.map((n) => ({ name: "p_" + n, type: "checkbox", wide: true, label: n, value: kept.includes(n) || held.length === 1, hint: kept.includes(n) ? "Hält ein Update zurück" : "" })),
+    fields: held.map((n, i) => ({ name: "p_" + i, type: "checkbox", wide: true, label: n, value: kept.includes(n) || held.length === 1, hint: kept.includes(n) ? "Hält ein Update zurück" : "" })),
     button: "Sperre aufheben",
     submit: async (v) => {
-      const packages = held.filter((n) => v["p_" + n]);
+      const packages = held.filter((n, i) => v["p_" + i]);
       if (!packages.length) throw new Error("Bitte mindestens ein Paket wählen.");
       await POST(`/api/hosts/${enc(h.id)}/hold`, { action: "unhold", packages });
       toast("Sperre wird aufgehoben – danach wird neu geprüft.");
@@ -1360,10 +1360,10 @@ function restartDialog(h, inv, after) {
   formDialog({
     title: `Dienste neu starten – ${h.name}`, ic: "refresh",
     text: "Die ausgewählten Dienste werden nacheinander mit <code>systemctl restart</code> neu gestartet. Verbindungen zu ihnen brechen kurz ab (z. B. laufende Datenbankabfragen).",
-    fields: free.map((u) => ({ name: "u_" + u, type: "checkbox", wide: true, label: u, value: true })),
+    fields: free.map((u, i) => ({ name: "u_" + i, type: "checkbox", wide: true, label: u, value: true })),
     button: "Neu starten",
     submit: async (v) => {
-      const units = free.filter((u) => v["u_" + u]);
+      const units = free.filter((u, i) => v["u_" + i]);
       if (!units.length) throw new Error("Bitte mindestens einen Dienst wählen.");
       await POST(`/api/hosts/${enc(h.id)}/restart`, { units });
       toast(`${plural(units.length, "Dienst", "Dienste")} – Neustart beauftragt.`);
@@ -2893,7 +2893,7 @@ PAGES["/settings"] = async (el, token) => {
           ${field({ name: "hook_token", label: "Token (optional)", type: "password", placeholder: has.hook_token ? "unverändert" : "" })}
         </div></div>
         <div class="section"><div class="section-title">Telegram</div><div class="form-grid">
-          ${field({ name: "telegram_enabled", label: "Per Telegram", type: "checkbox", value: n.telegram_enabled, wide: true, hint: "Bot bei @BotFather anlegen (/newbot), dem Bot eine Nachricht schreiben oder ihn in die Gruppe aufnehmen – dann „Chat-ID ermitteln“." })}
+          ${field({ name: "telegram_enabled", label: "Per Telegram", type: "checkbox", value: n.telegram_enabled, wide: true, hint: "Bot bei @BotFather anlegen (/newbot), Token eintragen und „Chat-ID ermitteln“ – die Seite nennt dann einen Code, den du dem Bot schickst." })}
           ${field({ name: "telegram_token", label: "Bot-Token", type: "password", mono: true, placeholder: has.telegram_token ? "unverändert" : "123456789:AA…", wide: true })}
           ${field({ name: "telegram_chat", label: "Chat-ID", value: n.telegram_chat, mono: true, placeholder: "z. B. 123456789 oder -100…", button: "Chat-ID ermitteln", wide: true })}
           ${field({ type: "html", name: "telegram_found", wide: true, html: `<div data-tg-chats></div>` })}
@@ -2945,14 +2945,17 @@ PAGES["/settings"] = async (el, token) => {
     await POST(`/api/notify/digest?period=${qs('[name="digest"]', nf).value === "weekly" ? "weekly" : "daily"}`);
   }, "Bericht verschickt (mit den gespeicherten Einstellungen).");
   const tgBtn = qs('[data-fbtn="telegram_chat"]', nf), tgBox = qs("[data-tg-chats]", nf);
+  // The chat must prove it is ours: only chats that sent this code count (anyone can write to a bot).
+  const tgCode = "pk95-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+  const tgHow = `Schick dem Bot in Telegram diesen Befehl – für eine Gruppe oder einen Kanal dort hinein: <code class="mono">/pk95 ${tgCode}</code>. Dann noch einmal „Chat-ID ermitteln“.`;
   tgBtn.onclick = () => run(tgBtn, async () => {
     showErrors(nf, null);
     tgBox.innerHTML = "";
     let res;
-    try { res = await POST("/api/settings/telegram/chats", { token: qs('[name="telegram_token"]', nf).value }); } catch (err) { showErrors(nf, err); return; }
+    try { res = await POST("/api/settings/telegram/chats", { token: qs('[name="telegram_token"]', nf).value, code: tgCode }); } catch (err) { showErrors(nf, err); return; }
     const chats = res.chats || [];
     const set1 = (c) => { qs('[name="telegram_chat"]', nf).value = String(c.id); qs('[name="telegram_enabled"]', nf).checked = true; tgBox.innerHTML = ""; toast(`Chat „${c.title || c.id}“ übernommen – jetzt speichern.`); };
-    if (!chats.length) { tgBox.innerHTML = callout("yellow", "Noch keine Nachricht an den Bot", "Schreib dem Bot in Telegram etwas (z. B. /start). Für eine Gruppe: Bot hinzufügen und dort schreiben. Dann noch einmal „Chat-ID ermitteln“."); return; }
+    if (!chats.length) { tgBox.innerHTML = callout("yellow", "Noch kein Chat mit dem Code", tgHow); return; }
     if (chats.length === 1) { set1(chats[0]); return; }
     const kind = { private: "Person", group: "Gruppe", supergroup: "Gruppe", channel: "Kanal" };
     tgBox.innerHTML = `<div class="fl">Welcher Chat?</div><div class="radio-cards">${chats.map((c, i) => `<label class="radio-card"><input type="radio" name="tg_pick" value="${i}"><span><b>${esc(c.title || String(c.id))}</b><small>${esc(kind[c.type] || c.type)} · <span class="mono">${esc(c.id)}</span></small></span></label>`).join("")}</div>`;

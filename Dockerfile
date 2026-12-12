@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # PK95 Patch – update management for Linux and Windows clients.
 #
 #   docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION=1.0.0 -t pk95patch .
@@ -8,8 +8,12 @@
 
 ARG GO_VERSION=1.26
 ARG ALPINE_VERSION=3.22
+# The images are pinned by digest: a changed tag must not slip into a release unnoticed. Update
+# both digests together with the versions (docker buildx imagetools inspect golang:1.26-alpine).
+ARG GO_DIGEST=sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
+ARG ALPINE_DIGEST=sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS base
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@${GO_DIGEST} AS base
 WORKDIR /src
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 COPY go.mod go.sum ./
@@ -35,7 +39,7 @@ ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
 	GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -ldflags "-s -w -X main.version=${VERSION}" -o /out/pk95patch .
 
-FROM alpine:${ALPINE_VERSION}
+FROM alpine:${ALPINE_VERSION}@${ALPINE_DIGEST}
 ARG VERSION=dev
 LABEL org.opencontainers.image.title="PK95 Patch" \
 	org.opencontainers.image.description="Updates für Linux- und Windows-Clients überwachen und automatisch installieren" \

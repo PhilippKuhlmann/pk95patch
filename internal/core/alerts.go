@@ -259,11 +259,22 @@ func cleanNotify(n, old notify.Settings, errs map[string]string) notify.Settings
 			errs["hook_url"] = "Adresse mit http:// oder https:// angeben."
 		}
 	}
-	if n.SMTPPass == "" {
-		n.SMTPPass = old.SMTPPass
+	// an empty secret means "unchanged" – but only for the same destination: the stored password
+	// or token must never go to a server the request names anew
+	if n.SMTPPass == "" && old.SMTPPass != "" {
+		if strings.EqualFold(strings.TrimSpace(n.SMTPHost), strings.TrimSpace(old.SMTPHost)) && n.SMTPPort == old.SMTPPort &&
+			n.SMTPSec == old.SMTPSec && n.SMTPUser == old.SMTPUser {
+			n.SMTPPass = old.SMTPPass
+		} else if n.SMTPUser != "" {
+			errs["smtp_password"] = "Server oder Benutzer geändert – Passwort neu eingeben."
+		}
 	}
-	if n.HookToken == "" {
-		n.HookToken = old.HookToken
+	if n.HookToken == "" && old.HookToken != "" {
+		if strings.TrimSpace(n.HookURL) == strings.TrimSpace(old.HookURL) && n.HookKind == old.HookKind {
+			n.HookToken = old.HookToken
+		} else if n.HookEnabled {
+			errs["hook_token"] = "Adresse oder Art geändert – Token neu eingeben."
+		}
 	}
 	if n.TelegramToken == "" {
 		n.TelegramToken = old.TelegramToken

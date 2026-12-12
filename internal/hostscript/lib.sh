@@ -311,10 +311,12 @@ pk_restart_list() {
 	[ -r "$proc/1/maps" ] || return 0
 	for m in "$proc"/[0-9]*/maps; do
 		grep -qE ' /(usr/)?(lib|lib64|lib32|libexec|bin|sbin)/.* \(deleted\)$' "$m" 2>/dev/null || continue
-		sed -n -e 's#^0::/system\.slice/\(.*/\)\{0,1\}\([^/]*\.service\)\(/.*\)\{0,1\}$#\2#p' \
-			-e 's#^[0-9]*:name=systemd:/system\.slice/\(.*/\)\{0,1\}\([^/]*\.service\)\(/.*\)\{0,1\}$#\2#p' \
+		# only slices may lie between system.slice and the service: below a service or scope
+		# (containers, delegated subtrees) the names are not the host's units
+		sed -n -e 's#^0::/system\.slice/\([^/]*\.slice/\)*\([^/]*\.service\)\(/.*\)\{0,1\}$#\2#p' \
+			-e 's#^[0-9]*:name=systemd:/system\.slice/\([^/]*\.slice/\)*\([^/]*\.service\)\(/.*\)\{0,1\}$#\2#p' \
 			"${m%/maps}/cgroup" 2>/dev/null | head -n 1
-	done | grep -vx 'pk95patch-agent\.service' | sort -u # the agent: this very script runs in its cgroup
+	done | grep -x '[A-Za-z0-9][A-Za-z0-9@._:\\-]*\.service' | grep -vx 'pk95patch-agent\.service' | sort -u # the agent: this very script runs in its cgroup
 }
 
 # pk_restart: "unit<TAB>protected(0|1)" for the services that need a restart
@@ -478,6 +480,17 @@ pk_blocked() {
 	return 1
 }
 
+# pk_pinned name version: may this update be installed? PK95_PIN "name@version …" names the
+# version a policy approved (delay, rollout ring); another (newer) version waits.
+pk_pinned() {
+	for pp in $PK95_PIN; do
+		[ "${pp%@*}" = "$1" ] || continue
+		[ "${pp#*@}" = "$2" ]
+		return
+	done
+	return 0
+}
+
 # pk_apt_sim pkg…: would "install --only-upgrade" of these packages work without removals?
 pk_apt_sim() {
 	apt-get -s -q -o Debug::NoLocking=1 --no-remove install --only-upgrade "$@" >/dev/null 2>&1
@@ -620,6 +633,11 @@ PK95_HOOK_FAILED=""
 pk_hook_safe() { # file or directory: owner root (tests: the test user), no group/other write
 	[ -n "$(find "$1" -maxdepth 0 -user "${PK95_TEST_HOOKS_UID:-0}" ! -perm -020 ! -perm -002 2>/dev/null)" ]
 }
+# pk_hook_name file: the base name as it may appear in the report – a file name can hold tabs and
+# line breaks (a local user in an unsafe hook directory chooses it), the report is line-framed.
+pk_hook_name() {
+	printf '%s' "${1##*/}" | tr -c 'A-Za-z0-9._@+=,-' '?'
+}
 pk_hook_skip() {
 	case ${1##*/} in *~ | *.dpkg-* | *.rpmnew | *.rpmsave | *.disabled | *.md | *.txt | .*) return 0 ;; esac
 	return 1
@@ -651,7 +669,7 @@ pk_hooks_() {
 	for hf in "$hdir"/*; do
 		[ -f "$hf" ] && [ -x "$hf" ] || continue
 		pk_hook_skip "$hf" && continue
-		hname=${hf##*/}
+		hname=$(pk_hook_name "$hf")
 		if ! pk_hook_safe "$hf"; then
 			log "Skript übersprungen (gehört nicht root oder ist für andere beschreibbar): $hf"
 			printf '%s\t%s\tunsafe\n' "$hphase" "$hname" >>"$pk_hookrun"
@@ -686,7 +704,7 @@ pk_hooklist() {
 		for hf in "$hdir"/*; do
 			[ -f "$hf" ] && [ -x "$hf" ] || continue
 			pk_hook_skip "$hf" && continue
-			hname=${hf##*/}
+			hname=$(pk_hook_name "$hf")
 			hst=$( [ -n "$pk_hookrun" ] && awk -F'\t' -v p="$hphase" -v n="$hname" '$1 == p && $2 == n { s = $3 } END { print s }' "$pk_hookrun")
 			if [ -z "$hst" ]; then
 				if pk_hook_safe "$pk_hookdir" && pk_hook_safe "$hdir" && pk_hook_safe "$hf"; then hst=ready; else hst=unsafe; fi
@@ -726,7 +744,7 @@ pk_trusted() {
 	case $1 in
 	l* | d????????[tT]*) return 0 ;; # a link: its owner chose the target
 	????????w*) return 1 ;;          # writable for everyone
-	?????w*) [ "$2" = "$ptu" ] || [ "$3" = 0 ] || [ "$3" = "$ptg" ] || return 1 ;;
+	?????w*) [ "$3" = 0 ] || [ "$3" = "$ptg" ] || return 1 ;; # group write: only root's or the owner's group
 	esac
 	return 0
 }
@@ -751,7 +769,24 @@ pk_app_safe() {
 	for pae in "$@"; do
 		if [ -e "$pap/$pae" ] || [ -h "$pap/$pae" ]; then pk_trusted "$pap/$pae" || return 1; fi
 	done
-	return 0
+	pk_tree_safe "$pap"
+}
+
+# pk_tree_safe DIR: the application loads code from anywhere below DIR (plugins, themes, apps):
+# everything there must belong to root or the owner ptu and be writable by nobody else (group
+# write only for root's or the owner's group, world write only on sticky directories). Uploads
+# and Nextcloud's data are not code. A tree too big to check in a minute counts as unsafe.
+pk_tree_safe() {
+	ptd=$1
+	ptf=$(mktemp) || return 1
+	if have timeout; then set -- timeout -k 5 60; else set --; fi
+	"$@" find "$ptd" -xdev \( -path "$ptd/wp-content/uploads" -o -path "$ptd/data" \) -prune -o \
+		\( \( ! -user 0 ! -user "$ptu" \) -o \( -perm -002 ! -type l ! \( -type d -perm -1000 \) \) -o \
+		\( -perm -020 ! -type l ! -group 0 ! -group "${ptg:-0}" \) \) -print -quit >"$ptf" 2>/dev/null
+	ptr=$?
+	ptb=$(head -n 1 "$ptf")
+	rm -f "$ptf"
+	[ -z "$ptb" ] && [ $ptr -ne 124 ] && [ $ptr -ne 137 ]
 }
 pk_wp_safe() { pk_app_safe "$1" wp-includes wp-includes/version.php wp-load.php wp-settings.php wp-config.php ../wp-config.php; }
 pk_nc_safe() { pk_app_safe "$1" config/config.php config occ console.php version.php lib core 3rdparty apps updater updater/updater.phar; }

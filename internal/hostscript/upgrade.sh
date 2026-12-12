@@ -36,6 +36,11 @@ while IFS='	' read -r name cur new secu origin; do
 		blockhold="$blockhold ${name%%:*}"
 		continue
 	fi
+	if [ -n "${PK95_PIN:-}" ] && ! pk_pinned "$name" "$new"; then
+		log "Noch nicht freigegeben (Verzögerung bzw. Rollout-Ring): $name $new – kommt im nächsten Lauf"
+		blockhold="$blockhold ${name%%:*}"
+		continue
+	fi
 	list="$list $name"
 done <"$avail"
 rm -f "$avail"
@@ -176,8 +181,10 @@ if [ "${PK95_RESTART:-}" = 1 ] && [ $rc = 0 ] && [ -n "$list" ]; then
 	units=$(pk_restart_list | while read -r u; do pk_protected "$u" || echo "$u"; done)
 	if [ -n "$units" ]; then
 		sec restarted
+		set -f # the names are plain unit names (pk_restart_list), never patterns
 		# shellcheck disable=SC2086
 		pk_restart_units $units
+		set +f
 	fi
 fi
 pk_installed

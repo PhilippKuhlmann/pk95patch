@@ -298,15 +298,29 @@ func (c *Core) PlanPreview(key, mode string) (Preview, error) {
 	var nodes []hostscript.PVENode
 	quorate, qdevice, ceph, cephHealth, ha, repl := "", false, false, "", 0, 0
 	load := map[string]int{}
-	for _, m := range members {
+	// The cluster name is what each client says about itself: the facts are combined so that a
+	// client cannot make the plan less careful – the node lists must agree, a node counts as
+	// online and the QDevice as present only when every member says so.
+	disagree := false
+	for i, m := range members {
 		p := m.st.Inv.PVE
-		if len(p.Nodes) > len(nodes) {
-			nodes = p.Nodes
+		if i == 0 {
+			nodes = slices.Clone(p.Nodes)
+			qdevice = p.QDevice
+		} else {
+			if !sameNodes(nodes, p.Nodes) {
+				disagree = true
+			}
+			for k := range nodes {
+				if j := slices.IndexFunc(p.Nodes, func(x hostscript.PVENode) bool { return x.Name == nodes[k].Name }); j < 0 || !p.Nodes[j].Online {
+					nodes[k].Online = false
+				}
+			}
+			qdevice = qdevice && p.QDevice
 		}
 		if quorate == "" || p.Quorate != "yes" {
 			quorate = p.Quorate
 		}
-		qdevice = qdevice || p.QDevice
 		ceph = ceph || p.Ceph
 		if p.CephHealth != "" && (cephHealth == "" || cephHealth == "ok" || cephHealth == "noout") && cephHealth != p.CephHealth {
 			if cephHealth != "noout" || p.CephHealth != "ok" {
@@ -325,6 +339,13 @@ func (c *Core) PlanPreview(key, mode string) (Preview, error) {
 		stale = true
 		for _, m := range members {
 			nodes = append(nodes, hostscript.PVENode{Name: nodeName(m), Online: true})
+		}
+	}
+	if !standalone && !stale {
+		for _, m := range members {
+			if !slices.ContainsFunc(nodes, func(x hostscript.PVENode) bool { return x.Name == nodeName(m) }) {
+				disagree = true
+			}
 		}
 	}
 	n := len(nodes)
@@ -385,6 +406,9 @@ func (c *Core) PlanPreview(key, mode string) (Preview, error) {
 	// blockers and warnings
 	if stale {
 		pv.Blockers = append(pv.Blockers, "Für die Knoten fehlen die Cluster-Daten (Knotenliste, Gäste) – erst die Knoten neu prüfen (Agent ab Version 0.1.8).")
+	}
+	if disagree {
+		pv.Blockers = append(pv.Blockers, "Die Knoten melden verschiedene Cluster-Daten (Knotenliste) – erst alle Knoten neu prüfen. Steht ein Client fälschlich im Cluster, ihn aus PK95 Patch entfernen.")
 	}
 	if mode == PlanMigrate && standalone {
 		pv.Blockers = append(pv.Blockers, "Einzelknoten: Die Gäste können nirgendwohin verschoben werden – „Ohne Verschieben“ wählen.")
@@ -1051,4 +1075,17 @@ func (c *Core) lastScanJob(hostID string) (int64, bool) {
 		return 0, false
 	}
 	return jobs[0].Created, true
+}
+
+// sameNodes: the same node names (order and online state aside).
+func sameNodes(a, b []hostscript.PVENode) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for _, x := range a {
+		if !slices.ContainsFunc(b, func(y hostscript.PVENode) bool { return y.Name == x.Name }) {
+			return false
+		}
+	}
+	return true
 }

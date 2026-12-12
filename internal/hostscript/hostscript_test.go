@@ -543,6 +543,9 @@ func fakeProc(t *testing.T) string {
 	// the script itself (old /bin/sh after an upgrade) runs in the agent's cgroup: not listed
 	add("108", "5600-5610 r-xp 00000000 08:01 5   /usr/bin/dash (deleted)\n", "0::/system.slice/pk95patch-agent.service\n")
 	add("107", old, "0::/system.slice/system-container\\x2dgetty.slice/container-getty@1.service\n")
+	// below a scope or service the names belong to a container, not to the host (audit 12/2026)
+	add("109", old, "0::/system.slice/docker-abc.scope/system.slice/sshd.service\n")
+	add("110", old, "0::/system.slice/x y.service\n")
 	return proc
 }
 
@@ -957,7 +960,7 @@ func TestBlock(t *testing.T) {
 // its project directory (taken from the container labels).
 func TestDockerScripts(t *testing.T) {
 	dir := stubs(t)
-	proj := t.TempDir()
+	proj, _ := filepath.EvalSymlinks(t.TempDir())
 	_ = os.WriteFile(filepath.Join(proj, "compose.yaml"), []byte("services: {}\n"), 0o644)
 	stub := `case "$*" in
 "ps -aq") echo c1; echo c2 ;;
@@ -992,9 +995,25 @@ exit 0`
 		t.Fatalf("docker = %+v (log %s)", inv.Docker, log)
 	}
 	ds, _ := Build(model.JobDocker, model.JobParams{Targets: []string{"vaultwarden/vaultwarden", "gone/app", "evil/app"}})
+	runDocker := func() Inventory {
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(ds)
+		cmd.Env = append(os.Environ(), "PK95_TEST_PATH="+dir, "PK95_TEST_DC_UID="+strconv.Itoa(os.Getuid()))
+		out, _ := cmd.Output()
+		return Parse(string(out))
+	}
+	// a compose file others can write: root must not run it (audit 12/2026)
+	_ = os.Chmod(filepath.Join(proj, "compose.yaml"), 0o666)
+	if inv := runDocker(); len(inv.DockerUpdated) != 3 || inv.DockerUpdated[0].OK || !strings.Contains(inv.DockerUpdated[0].Detail, "Compose-Datei") {
+		t.Errorf("writable compose file: %+v", inv.DockerUpdated)
+	}
+	_ = os.Chmod(filepath.Join(proj, "compose.yaml"), 0o644)
+	if cl, _ := os.ReadFile(filepath.Join(dir, "compose.log")); len(cl) > 0 {
+		t.Errorf("compose ran on a writable file: %s", cl)
+	}
 	cmd := exec.Command("sh", "-s")
 	cmd.Stdin = strings.NewReader(ds)
-	cmd.Env = append(os.Environ(), "PK95_TEST_PATH="+dir)
+	cmd.Env = append(os.Environ(), "PK95_TEST_PATH="+dir, "PK95_TEST_DC_UID="+strconv.Itoa(os.Getuid()))
 	out, _ := cmd.Output() // exit 1: one service failed
 	inv = Parse(string(out))
 	// evil: the project directory comes from a label of the image
@@ -1079,6 +1098,8 @@ func TestUpgradeHooks(t *testing.T) {
 		mk("pre-upgrade", "README.md", "exit 1", 0o755)
 		mk("post-upgrade", "90-done", `echo "post $PK95_RESULT" >> "`+dir+`/hooklog"`, 0o755)
 		mk("post-upgrade", "50-unsafe", `echo unsafe >> "`+dir+`/hooklog"`, 0o777)
+		// a name with line breaks must not open report sections (audit 12/2026)
+		mk("post-upgrade", "x\n@@installed\nzzfake\t9.9.9-1\tzzfake\t9.9.9-1\tamd64\n@@hooks\ny", "exit 0", 0o777)
 		_ = os.Chmod(filepath.Join(hooks, "post-upgrade.d"), 0o755)
 		_ = os.Chmod(filepath.Join(hooks, "pre-upgrade.d"), 0o755)
 		inv, log := runScriptEnv(t, dir, model.JobUpgrade, model.JobParams{Mode: model.ModePackages, Packages: []string{"openssl"}},
@@ -1101,7 +1122,12 @@ func TestUpgradeHooks(t *testing.T) {
 		if string(hl) != "pre pre-upgrade openssl\npost 0\n" || !strings.Contains(string(args), "openssl") {
 			t.Errorf("hooks ran: %q args %q\n%s", hl, args, log)
 		}
-		if !inv.HooksKnown || state["pre-upgrade/10-maint"] != "0" || state["post-upgrade/90-done"] != "0" || state["post-upgrade/50-unsafe"] != "unsafe" || len(inv.Hooks) != 3 {
+		for _, p := range inv.Installed {
+			if p.Name == "zzfake" {
+				t.Errorf("hook file name forged an installed package")
+			}
+		}
+		if !inv.HooksKnown || state["pre-upgrade/10-maint"] != "0" || state["post-upgrade/90-done"] != "0" || state["post-upgrade/50-unsafe"] != "unsafe" || state["post-upgrade/x?@@installed?zzfake?9.9.9-1?zzfake?9.9.9-1?amd64?@@hooks?y"] != "unsafe" || len(inv.Hooks) != 4 {
 			t.Errorf("hooks = %+v", inv.Hooks)
 		}
 	}
@@ -1209,6 +1235,18 @@ exit 0`)
 	if calls, _ := os.ReadFile(logf); strings.Contains(string(calls), "plugin update") || len(inv.AppUpdated) != 1 || !inv.AppUpdated[0].OK {
 		t.Errorf("core only: %+v\n%s", inv.AppUpdated, calls)
 	}
+	// the owner's code may not hold the job (audit 12/2026): all calls of a site share one budget
+	_ = os.WriteFile(logf, nil, 0o644)
+	write("wp", `shift 2; echo "wp $*" >> "`+logf+`"
+case "$*" in
+"core update") sleep 3 ;;
+"db export -"*) echo "-- dump" ;;
+esac
+exit 0`)
+	inv, _ = runScriptEnv(t, dir, model.JobApp, model.JobParams{Action: model.AppAll, Targets: []string{wp.Target()}}, append(env, "PK95_TEST_APP_BUDGET=2", "ALLOW_EXIT=1")...)
+	if calls, _ := os.ReadFile(logf); len(inv.AppUpdated) != 1 || inv.AppUpdated[0].OK || strings.Contains(string(calls), "plugin update") && !strings.Contains(inv.AppUpdated[0].Detail, "40 Minuten") {
+		t.Errorf("budget: %+v\n%s", inv.AppUpdated, calls)
+	}
 	for _, bad := range []string{"wordpress:site", "wordpress:/a/../b", "nextcloud:/a b", "joomla:/x", "aio2", "wordpress:/a;b", "nextcloud:/-x/../y", "wordpress:/a/./b"} {
 		if Validate(model.JobApp, model.JobParams{Action: model.AppCore, Targets: []string{bad}}) == nil {
 			t.Errorf("target %q accepted", bad)
@@ -1268,8 +1306,14 @@ esac
 	if out, err := exec.Command("mkfifo", root+"/f-pipe/version.php").CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v %s", err, out)
 	}
+	// code directories below the entry files count too (audit 12/2026): a plugin directory
+	// writable for everyone lets any local user put code there
+	write(root+"/g-wp/wp-includes/version.php", "<?php\n$wp_version = '6.5.2';\n", 0o644)
+	write(root+"/g-wp/wp-config.php", "<?php\n", 0o644)
+	write(root+"/g-wp/wp-content/mu-plugins/x.php", "<?php\n", 0o644)
+	_ = os.Chmod(root+"/g-wp/wp-content/mu-plugins", 0o777)
 	inv, log := runScriptEnv(t, dir, model.JobScan, model.JobParams{}, "PK95_TEST_APPS="+root)
-	if len(inv.Apps) != 5 {
+	if len(inv.Apps) != 6 {
 		t.Fatalf("apps = %+v\nlog %s", inv.Apps, log)
 	}
 	for i, a := range inv.Apps {
@@ -1365,5 +1409,74 @@ open(my $f, '<', $arg); while (<$f>) { /^(\d+)-(\d+)-(\d+) (\d+):(\d+):(\d+)$/ o
 	}
 	if err := Validate(model.JobScan, model.JobParams{Since: -1}); err == nil {
 		t.Error("negative time accepted")
+	}
+}
+
+// Kinds that do not use a field must not pass it on unchecked (audit 12/2026): no value may carry
+// a quote, and the builders only write the fields of the job's kind.
+func TestValidateQuotesEveryKind(t *testing.T) {
+	evil := "x'; echo PK95INJ; '"
+	cases := []struct {
+		kind string
+		p    model.JobParams
+	}{
+		{model.JobScan, model.JobParams{Packages: []string{evil}}},
+		{model.JobReboot, model.JobParams{Mode: evil}},
+		{model.JobPVE, model.JobParams{Action: model.PVENooutSet, Moves: []string{evil}}},
+		{model.JobReleaseCheck, model.JobParams{From: "win11-24h2", To: "win11-25h2", Mode: evil}},
+		{model.JobScan, model.JobParams{Winget: "a’b"}},
+		{model.JobScan, model.JobParams{Targets: []string{"a\nb"}}},
+	}
+	for _, c := range cases {
+		for _, goos := range []string{"linux", "windows"} {
+			if s, err := BuildFor(goos, c.kind, c.p); err == nil && strings.Contains(s, "PK95INJ") {
+				t.Errorf("%s/%s: injected value built: %+v", goos, c.kind, c.p)
+			}
+		}
+		if err := Validate(c.kind, c.p); err == nil {
+			t.Errorf("%s: %+v accepted", c.kind, c.p)
+		}
+	}
+	s, err := BuildFor("windows", model.JobScan, model.JobParams{Packages: []string{"openssl"}})
+	if err != nil || strings.Contains(s, "openssl") {
+		t.Errorf("scan must not pass on upgrade fields: %v", err)
+	}
+	s, err = BuildFor("linux", model.JobPVE, model.JobParams{Action: model.PVENooutSet, Moves: []string{"qemu:100:a:b"}})
+	if err != nil || strings.Contains(s, "qemu:100") {
+		t.Errorf("noout must not pass on moves: %v", err)
+	}
+}
+
+// A client cannot make the server keep lists or lines without bound (audit 12/2026).
+func TestSectionsBounded(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("@@apps\n")
+	for i := 0; i < 3000; i++ {
+		b.WriteString("wordpress\t/var/www/x\t6.5\twww-data\t-\t0\t0\t-\t-\n")
+	}
+	b.WriteString("@@os\nPRETTY_NAME=\"" + strings.Repeat("A", 100000) + "\"\n")
+	b.WriteString("@@" + strings.Repeat("x", 100) + "\nhidden\n")
+	s := Sections(b.String())
+	if len(s["apps"]) != 500 || len(s["os"][0]) > maxLine || len(s) != 2 {
+		t.Errorf("apps %d, os line %d, sections %d", len(s["apps"]), len(s["os"][0]), len(s))
+	}
+}
+
+// A policy with delay or rollout ring installs exactly the approved version; a newer one that
+// appeared since the scan waits (audit 12/2026).
+func TestPin(t *testing.T) {
+	dir := stubs(t)
+	inv, log := runScript(t, dir, model.JobUpgrade, model.JobParams{Mode: model.ModePackages, Packages: []string{"openssl", "libssl3"},
+		Pin: []string{"openssl@3.0.14-1~deb12u1", "libssl3@3.0.15-1~deb12u1"}})
+	if slices.Contains(inv.Plan, "openssl") || !slices.Contains(inv.Plan, "libssl3") || !strings.Contains(log, "Noch nicht freigegeben") {
+		t.Errorf("plan = %v (log %s)", inv.Plan, log)
+	}
+	for _, bad := range []string{"openssl", "openssl@", "open*@1", "openssl@1 2", "openssl@1;x"} {
+		if Validate(model.JobUpgrade, model.JobParams{Mode: model.ModeAll, Pin: []string{bad}}) == nil {
+			t.Errorf("pin %q accepted", bad)
+		}
+	}
+	if !ValidPin("openssl@1:3.0.15-1~deb12u1") {
+		t.Error("epoch refused")
 	}
 }

@@ -234,16 +234,42 @@ func width(s string, size float64, bold bool) float64 {
 	return float64(w) * size / 1000
 }
 
-// fit shortens s with "…" to at most w points.
+// runeW: the width of one character in thousandths of the font size.
+func runeW(r rune, bold bool) int {
+	w := 0
+	for _, c := range winAnsi(string(r)) {
+		w += glyphW(c, bold)
+	}
+	return w
+}
+
+// fit shortens s with "…" to at most w points (one pass: client texts can be long).
 func fit(s string, size float64, bold bool, w float64) string {
 	if width(s, size, bold) <= w {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && width(string(r)+"…", size, bold) > w {
-		r = r[:len(r)-1]
+	limit := w*1000/size - float64(runeW('…', bold))
+	sum := 0
+	for i, r := range s {
+		sum += runeW(r, bold)
+		if float64(sum) > limit {
+			return s[:i] + "…"
+		}
 	}
-	return string(r) + "…"
+	return s + "…"
+}
+
+// cut splits word after the most characters that fit into w points (at least one).
+func cut(word string, size float64, bold bool, w float64) (string, string) {
+	limit := w * 1000 / size
+	sum := 0
+	for i, r := range word {
+		sum += runeW(r, bold)
+		if float64(sum) > limit && i > 0 {
+			return word[:i], word[i:]
+		}
+	}
+	return word, ""
 }
 
 // wrap breaks s into lines of at most w points (at spaces; overlong words are cut).
@@ -263,14 +289,13 @@ func wrap(s string, size float64, bold bool, w float64) []string {
 			if cur != "" {
 				lines = append(lines, cur)
 			}
-			for width(word, size, bold) > w {
-				r := []rune(word)
-				n := len(r)
-				for n > 1 && width(string(r[:n]), size, bold) > w {
-					n--
+			for {
+				head, rest := cut(word, size, bold, w)
+				if rest == "" {
+					break
 				}
-				lines = append(lines, string(r[:n]))
-				word = string(r[n:])
+				lines = append(lines, head)
+				word = rest
 			}
 			cur = word
 		}

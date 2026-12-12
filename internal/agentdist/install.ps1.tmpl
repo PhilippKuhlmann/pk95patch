@@ -30,9 +30,10 @@ Write-Host "Lade pk95patch-agent ($arch) von $server ..."
 Invoke-WebRequest -UseBasicParsing -Uri "$server/agent/download/windows/$arch" -OutFile $tmp
 $got = (Get-FileHash -Algorithm SHA256 $tmp).Hash
 if ($got -ne $sha.ToUpper()) { Remove-Item $tmp -ErrorAction SilentlyContinue; throw "Prüfsumme stimmt nicht: erwartet $sha, erhalten $got" }
-$a = @('install', '--server', $server, '--key', $Key)
+# the key goes through the environment, not the command line of the process
+$a = @('install', '--server', $server)
 if ($Fingerprint) { $a += @('--fingerprint', $Fingerprint) }
-& $tmp @a
-$rc = $LASTEXITCODE
+$env:PK95PATCH_KEY = $Key
+try { & $tmp @a; $rc = $LASTEXITCODE } finally { Remove-Item Env:PK95PATCH_KEY -ErrorAction SilentlyContinue }
 Remove-Item $tmp -ErrorAction SilentlyContinue
 if ($rc -ne 0) { throw "Installation fehlgeschlagen (Exit-Code $rc)." }

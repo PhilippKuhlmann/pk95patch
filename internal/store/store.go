@@ -651,6 +651,16 @@ func repeat(s string, n int) string {
 // ClaimJob moves the oldest queued job of a host to running and returns it (ok false: none).
 // Expired jobs (deadline passed) are not handed out; failStale ends them.
 func (s *Store) ClaimJob(hostID string, now int64) (model.Job, bool, error) {
+	// most polls find nothing: look first without the write lock every writer waits for
+	var one int
+	err := s.db.QueryRow("SELECT 1 FROM jobs WHERE host_id = ? AND state = ? AND (deadline = 0 OR deadline > ?) LIMIT 1",
+		hostID, model.JobQueued, now).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.Job{}, false, nil
+	}
+	if err != nil {
+		return model.Job{}, false, err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return model.Job{}, false, err

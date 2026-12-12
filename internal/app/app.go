@@ -112,7 +112,7 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Printf("report start: %v", err)
 	}
 	if cfg.HTTPRedirect != "" && !cfg.NoTLS {
-		redir := &http.Server{Addr: cfg.HTTPRedirect, Handler: redirectHandler(cfg.Listen, srv.Handler), ReadHeaderTimeout: 10 * time.Second}
+		redir := &http.Server{Addr: cfg.HTTPRedirect, Handler: redirectHandler(cfg.Listen), ReadHeaderTimeout: 10 * time.Second}
 		go func() {
 			if err := redir.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("http redirect: %v", err)
@@ -147,13 +147,11 @@ func Run(ctx context.Context, cfg Config) error {
 	return runErr
 }
 
-func redirectHandler(listen string, handler http.Handler) http.Handler {
+// redirectHandler sends every plain-HTTP request to HTTPS. It never serves the application
+// itself: forwarded headers can come from anybody, and a password must not travel unencrypted
+// (a reverse proxy talks to the HTTPS port).
+func redirectHandler(listen string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proto := strings.ToLower(r.Header.Get("X-Forwarded-Proto"))
-		if proto == "https" || (proto == "" && r.Header.Get("X-Forwarded-For") != "") {
-			handler.ServeHTTP(w, r)
-			return
-		}
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
 			host = r.Host

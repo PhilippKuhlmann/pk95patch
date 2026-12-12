@@ -328,7 +328,7 @@ function Pk-HookList {
 			$key = "$phase`t$($f.Name)"
 			$st = $PkHookRun[$key]
 			if (-not $st) { if (Pk-HookSafe $f) { $st = 'ready' } else { $st = 'unsafe' } }
-			Out-Line "$key`t$st"
+			Out-Line "$phase`t$(Clean $f.Name)`t$st"
 		}
 	}
 }

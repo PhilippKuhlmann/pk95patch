@@ -136,9 +136,10 @@ func HTTPClient(fingerprint string, insecure bool, timeout time.Duration) (*http
 }
 
 // trusted: is the connection to the server protected (HTTPS with a verified certificate)?
-// Otherwise anybody on the network could deliver a program file.
+// Otherwise anybody on the network could deliver a program file. Plain HTTP to localhost does not
+// count either: any local user can listen on a port while the server is away.
 func (c Config) trusted() bool {
-	return model.SecureServer(c.Server) && (!c.Insecure || c.Fingerprint != "")
+	return strings.HasPrefix(c.Server, "https://") && model.SecureServer(c.Server) && (!c.Insecure || c.Fingerprint != "")
 }
 
 // ErrUnauthorized: the server rejected the token or key.

@@ -210,7 +210,7 @@ func policyParams(g model.Group, st HostState, now time.Time, blocks []model.Blo
 	if st.Inv.OS.ID == "windows" {
 		p.Drivers, p.Winget = g.Drivers && g.Mode == model.ModeAll, g.Winget
 	}
-	var names []string
+	var names, pins []string
 	for _, u := range st.Inv.Upgradable {
 		if !windowsWanted(g, u) {
 			continue
@@ -231,6 +231,9 @@ func policyParams(g model.Group, st HostState, now time.Time, blocks []model.Blo
 			continue
 		}
 		names = append(names, u.Name)
+		if pin := u.Name + "@" + u.New; hostscript.ValidPin(pin) && len(names) <= hostscript.MaxNames {
+			pins = append(pins, pin) // a version the script cannot name stays unpinned
+		}
 	}
 	// held-back packages too (full-upgrade), when the policy allows it and the preview fits
 	if fp := st.Inv.FullPlan; allow == nil && g.Mode == model.ModeAll && g.Delay == 0 && g.FullUpgrade != "" && fp != nil && len(fp.Install) > 0 &&
@@ -252,6 +255,11 @@ func policyParams(g model.Group, st HostState, now time.Time, blocks []model.Blo
 		p.Mode, p.Packages = model.ModePackages, names
 		if len(names) > hostscript.MaxNames {
 			p.Packages = names[:hostscript.MaxNames]
+		}
+		// exactly the approved versions: the package lists are refreshed before the run, and a
+		// version published since the scan must wait its turn
+		if st.Inv.PkgMgr != "winupdate" {
+			p.Pin = pins
 		}
 	}
 	return p, names

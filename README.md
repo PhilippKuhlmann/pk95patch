@@ -116,7 +116,7 @@ Neue Clients kommen in die Richtlinie „Standard“, die nur meldet. Installier
 <summary>Agent: Befehle, Anmeldung und Selbstaktualisierung</summary>
 
 ```bash
-pk95patch-agent install --server URL --key SCHLÜSSEL [--fingerprint SHA256]
+PK95PATCH_KEY=SCHLÜSSEL pk95patch-agent install --server URL [--fingerprint SHA256]   # oder --key (sichtbar für alle Benutzer)
 pk95patch-agent scan        # Prüfung lokal ausführen und anzeigen
 pk95patch-agent uninstall
 ```
@@ -181,7 +181,7 @@ Fast alles steht in der Oberfläche. Diese Umgebungsvariablen gelten beim Start:
 | `PK95PATCH_LISTEN` | `:8445` | Adresse und Port (HTTPS, mit `NO_TLS` HTTP) |
 | `PK95PATCH_PUBLIC_URL` | | Adresse für die Agents, sonst die aus dem Browser |
 | `PK95PATCH_NO_TLS` | | `1`: HTTP hinter einem Reverse-Proxy |
-| `PK95PATCH_HTTP_REDIRECT` | | z. B. `:8080`: leitet HTTP auf HTTPS um |
+| `PK95PATCH_HTTP_REDIRECT` | | z. B. `:8080`: leitet HTTP auf HTTPS um (immer, auch mit `X-Forwarded-*`; ein Reverse-Proxy spricht den HTTPS-Port an) |
 | `PK95PATCH_INSTANCE` | | Name der Installation, z. B. der Firma |
 | `PK95PATCH_REGISTRIES` | | eigene Container-Registries im internen Netz, z. B. `registry.firma.lan:5000` (Komma-getrennt, HTTPS). Sonst fragt der Server nur öffentliche Adressen ab |
 | `PK95PATCH_DATA_DIR` | `/data` | Datenverzeichnis |
@@ -193,7 +193,10 @@ Fast alles steht in der Oberfläche. Diese Umgebungsvariablen gelten beim Start:
 
 - Der Server schickt den Agents nie Befehle, nur die Art des Auftrags und geprüfte Parameter. Ausgeführt werden die
   Skripte, die im Agent eingebaut sind.
-- Agents sprechen nur HTTPS und prüfen ein selbst erstelltes Zertifikat anhand seines Fingerabdrucks.
+- Agents sprechen nur HTTPS und prüfen ein selbst erstelltes Zertifikat anhand seines Fingerabdrucks. Neue
+  Agent-Programme nehmen sie nur über eine so geprüfte HTTPS-Verbindung an, nie über HTTP (auch nicht von localhost).
+- Clients gelten als nicht vertrauenswürdig: Was sie melden, ist in Länge und Anzahl begrenzt, jeder Agent hat ein
+  Anfragelimit, und Cluster-Angaben eines Clients können den Proxmox-Patchplan nicht leichtsinniger machen.
 - Anmeldung mit Passwort oder Passkey. Ohne Benutzung endet sie nach einer Stunde, spätestens nach 12 Stunden (einstellbar).
 - Nach außen gehen Paketname, Version und Distribution (OSV.dev, endoflife.date), die Namen der Container-Images (an ihre
   Registry) und die Versionsnummer von PK95 Patch (GitHub). Das lässt sich unter *Einstellungen* abschalten.

@@ -37,6 +37,34 @@ pk_compose_made() {
 	return 0
 }
 
+# pk_dc_owner UID: may this user decide what root runs with docker compose? root, and members of
+# the docker group (they control the daemon, i.e. root, anyway).
+pk_dc_owner() {
+	[ "$1" = 0 ] || [ "$1" = "${PK95_TEST_DC_UID:-0}" ] && return 0 # PK95_TEST_DC_UID: tests only
+	pdn=$(id -nu "$1" 2>/dev/null) || return 1
+	id -nG "$pdn" 2>/dev/null | tr ' ' '\n' | grep -qx docker
+}
+# pk_dc_trusted PATH: PATH and every directory above it belong to such a user and nobody else
+# can write there (group write only for root's or the docker group, world write only on sticky
+# directories). Otherwise a local user could change the compose file root runs.
+pk_dc_trusted() {
+	pdg=$(getent group docker 2>/dev/null | cut -d: -f3)
+	pdp=$1
+	while :; do
+		# shellcheck disable=SC2046
+		set -- $(ls -ldn "$pdp" 2>/dev/null | awk 'NR == 1 { print $1, $3, $4 }')
+		[ $# -eq 3 ] || return 1
+		pk_dc_owner "$2" || return 1
+		case $1 in
+		d????????[tT]*) ;;
+		????????w*) return 1 ;;
+		?????w*) [ "$3" = 0 ] || [ "$3" = "${pdg:-x}" ] || return 1 ;;
+		esac
+		[ "$pdp" = / ] && return 0
+		pdp=$(dirname "$pdp")
+	done
+}
+
 rc=0
 sec dockerupd
 for t in $PK95_TARGETS; do
@@ -63,13 +91,41 @@ for t in $PK95_TARGETS; do
 		rc=1
 		continue
 	fi
+	wd=$(cd "$wd" && pwd -P)
+	if ! pk_dc_trusted "$wd" || { [ -e "$wd/.env" ] && ! pk_dc_trusted "$wd/.env"; }; then
+		printf '%s\tfailed\tProjektverzeichnis gehört nicht root bzw. der Docker-Gruppe oder ist für andere beschreibbar – nicht aktualisiert\n' "$t"
+		rc=1
+		continue
+	fi
 	set -- -p "$pr" --project-directory "$wd"
+	nf=0
+	bad=
+	files=$(printf '%s\n' "$cf" | tr ',' '\n')
 	oldifs=$IFS
-	IFS=,
-	for f in $cf; do
-		if [ -f "$f" ]; then set -- "$@" -f "$f"; fi
+	IFS='
+'
+	for f in $files; do
+		IFS=$oldifs
+		[ -f "$f" ] || continue
+		f=$(cd "$(dirname "$f")" && pwd -P)/$(basename "$f") # the checked path, no links on the way
+		if [ ! -h "$f" ] && pk_dc_trusted "$f"; then
+			set -- "$@" -f "$f"
+			nf=$((nf + 1))
+		else
+			bad=$f
+		fi
 	done
 	IFS=$oldifs
+	if [ -n "$bad" ]; then
+		printf '%s\tfailed\tCompose-Datei %s gehört nicht root bzw. der Docker-Gruppe oder ist für andere beschreibbar – nicht aktualisiert\n' "$t" "$bad"
+		rc=1
+		continue
+	fi
+	if [ $nf = 0 ]; then
+		printf '%s\tfailed\tKeine Compose-Datei gefunden – nicht aktualisiert\n' "$t"
+		rc=1
+		continue
+	fi
 	log "$t: neues Image laden ($wd) …"
 	if ! pk_run dc "$@" pull "$sv"; then
 		printf '%s\tfailed\tImage ließ sich nicht laden\n' "$t"

@@ -55,6 +55,9 @@ type Server struct {
 
 	challenges *webauthn.Challenges // passkeys (passkey.go)
 
+	agentMu  sync.Mutex
+	agentLim map[string]*agentRate // per agent host: requests (agentAuth)
+
 	routeList []route
 }
 
@@ -62,7 +65,7 @@ type route struct{ pattern, access string }
 
 // New builds the handler.
 func New(c *core.Core, agents *agentdist.Catalog, web fs.FS, opt Options) *Server {
-	s := &Server{C: c, Agents: agents, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, challenges: webauthn.NewChallenges()}
+	s := &Server{C: c, Agents: agents, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, challenges: webauthn.NewChallenges(), agentLim: map[string]*agentRate{}}
 	s.routes()
 	return s
 }
@@ -358,7 +361,19 @@ func (s *Server) putSessions(w http.ResponseWriter, r *http.Request) {
 // maxFails failures within 15 minutes block an address or account.
 const maxFails = 10
 
+// limKey: IPv6 addresses count per /64 – one host easily has a whole network of addresses.
+func limKey(k string) string {
+	if ip := net.ParseIP(k); ip != nil && ip.To4() == nil {
+		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return k
+}
+
+// maxLimKeys bounds the failure table; beyond it the stale and then arbitrary entries go.
+const maxLimKeys = 10000
+
 func (s *Server) limited(ip string) bool {
+	ip = limKey(ip)
 	s.limMu.Lock()
 	defer s.limMu.Unlock()
 	var keep []time.Time
@@ -383,10 +398,23 @@ func (s *Server) failed(ip string) {
 
 // addFail records a failure (limMu held).
 func (s *Server) addFail(ip string, now time.Time) {
-	if len(s.fails) >= 10000 {
+	ip = limKey(ip)
+	if _, known := s.fails[ip]; !known && len(s.fails) >= maxLimKeys {
 		for k, list := range s.fails {
 			if len(list) == 0 || time.Since(list[len(list)-1]) >= 15*time.Minute {
 				delete(s.fails, k)
+			}
+		}
+		// still full of fresh entries: drop a tenth (in map order, i.e. arbitrary), so the next
+		// thousand new keys need no scan
+		if len(s.fails) >= maxLimKeys*9/10 {
+			n := maxLimKeys / 10
+			for k := range s.fails {
+				if n == 0 {
+					break
+				}
+				delete(s.fails, k)
+				n--
 			}
 		}
 	}
@@ -401,6 +429,10 @@ func (s *Server) addFail(ip string, now time.Time) {
 // cannot get past the limit. It returns nil when a key is at its limit; otherwise the caller
 // calls the result with true when the try was no failure.
 func (s *Server) attempt(keys ...string) func(ok bool) {
+	keys = slices.Clone(keys)
+	for i, k := range keys {
+		keys[i] = limKey(k)
+	}
 	for _, k := range keys {
 		if s.limited(k) {
 			return nil

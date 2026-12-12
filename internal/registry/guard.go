@@ -46,6 +46,7 @@ type internalKey struct{}
 type guard struct {
 	internal              []string
 	public, open, proxied http.RoundTripper
+	lookup                func(ctx context.Context, network, host string) ([]netip.Addr, error) // tests; nil = DNS
 }
 
 func (g *guard) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -60,9 +61,43 @@ func (g *guard) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, ErrInternal
 	}
 	if u, err := http.ProxyFromEnvironment(r); err != nil || u != nil {
-		return g.proxied.RoundTrip(r) // the proxy resolves the name and decides what is reachable
+		// the proxy connects, but the name must still lead to public addresses only: a proxy
+		// usually reaches the internal network too
+		if err := g.checkName(r.Context(), r.URL.Hostname()); err != nil {
+			return nil, err
+		}
+		return g.proxied.RoundTrip(r)
 	}
 	return g.public.RoundTrip(r)
+}
+
+// checkName resolves a host name and accepts it only when every address is public (a name the
+// server cannot resolve itself is left to the proxy: then it is no name of the internal network
+// either, which the server's resolver knows).
+func (g *guard) checkName(ctx context.Context, host string) error {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return nil // checked above
+	}
+	lookup := g.lookup
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupNetIP
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := lookup(ctx, "ip", host)
+	if err != nil {
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound {
+			return nil
+		}
+		return fmt.Errorf("Registry %s: %w", host, err)
+	}
+	for _, a := range addrs {
+		if !publicAddr(a) {
+			return ErrInternal
+		}
+	}
+	return nil
 }
 
 // onlyPublic checks the address right before the connection (after the name was resolved).

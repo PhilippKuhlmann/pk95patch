@@ -5,7 +5,9 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 	"unsafe"
@@ -36,7 +38,9 @@ func EnsureDataDir() (moved string, err error) {
 	case !errors.Is(err, windows.ERROR_ALREADY_EXISTS):
 		return "", fmt.Errorf("%s anlegen: %w", DataDir, err)
 	}
-	if ownedByAdmins(DataDir) {
+	// the entries count too: a job script or agent.json created by a user earlier (or a link
+	// placed there) would stay theirs under the new rights – then the whole directory moves aside
+	if ownedByAdmins(DataDir) && entriesOwnedByAdmins(DataDir) {
 		// replaces all entries, also explicit ones of other users
 		dacl, _, err := sd.DACL()
 		if err != nil {
@@ -49,6 +53,9 @@ func EnsureDataDir() (moved string, err error) {
 		return "", nil
 	}
 	cfg, cfgErr := Load(ConfigPath)
+	if cfgErr == nil && !ownedByTrusted(ConfigPath) { // written by someone else: not taken along
+		cfgErr = errors.New("Konfiguration gehört keinem Administrator")
+	}
 	moved = fmt.Sprintf("%s.alt-%d", DataDir, time.Now().Unix())
 	if err := os.Rename(DataDir, moved); err != nil {
 		return "", fmt.Errorf("%s gehört keinem Administrator und lässt sich nicht verschieben: %w", DataDir, err)
@@ -70,6 +77,45 @@ func createDir(path string, sd *windows.SECURITY_DESCRIPTOR) error {
 	sa := &windows.SecurityAttributes{SecurityDescriptor: sd}
 	sa.Length = uint32(unsafe.Sizeof(*sa))
 	return windows.CreateDirectory(p, sa)
+}
+
+// entriesOwnedByAdmins: every file and directory below dir is a real one (no link, junction or
+// other reparse point) owned by SYSTEM, the administrators or TrustedInstaller.
+func entriesOwnedByAdmins(dir string) bool {
+	ok := true
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return filepath.SkipAll
+		}
+		if path == dir {
+			return nil
+		}
+		if !ownedByTrusted(path) {
+			ok = false
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return ok
+}
+
+// ownedByTrusted: no reparse point, owner SYSTEM, the administrators or TrustedInstaller.
+func ownedByTrusted(path string) bool {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	attr, err := windows.GetFileAttributes(p)
+	if err != nil || attr&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return false
+	}
+	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	return err == nil && owner != nil && slices.Contains(trustedOwners, owner.String())
 }
 
 // ownedByAdmins: a real directory (no link) whose owner is SYSTEM or the administrators.

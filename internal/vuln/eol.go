@@ -85,6 +85,10 @@ func (c *EOLClient) Product(ctx context.Context, product string) ([]EOLCycle, er
 
 // MatchCycle finds the cycle of a version: "8.2.20" tries 8.2.20, 8.2, 8; "22.04" exact.
 func MatchCycle(cycles []EOLCycle, version string) (EOLCycle, bool) {
+	// versions come from the clients: no real one is longer, and the loops below stay cheap
+	if len(version) > 128 {
+		version = version[:128]
+	}
 	// named cycles (Windows "11-24h2-w", "2012-r2"): exact, then without the last "-part"
 	for cand := version; strings.Contains(version, "-") && cand != ""; {
 		for _, c := range cycles {
@@ -102,16 +106,18 @@ func MatchCycle(cycles []EOLCycle, version string) (EOLCycle, bool) {
 	if v == "" {
 		v = version
 	}
-	parts := strings.Split(v, ".")
-	for n := len(parts); n >= 1; n-- {
-		cand := strings.Join(parts[:n], ".")
+	for cand := v; ; {
 		for _, c := range cycles {
 			if c.Cycle == cand {
 				return c, true
 			}
 		}
+		i := strings.LastIndex(cand, ".")
+		if i < 0 {
+			return EOLCycle{}, false
+		}
+		cand = cand[:i]
 	}
-	return EOLCycle{}, false
 }
 
 // EOL states.

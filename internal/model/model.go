@@ -231,6 +231,9 @@ type JobParams struct {
 	Disable []string `json:"disable,omitempty"`
 	// Block (upgrade): updates PK95 Patch blocks, "pattern@version" (version empty = all).
 	Block []string `json:"block,omitempty"`
+	// Pin (upgrade, policy runs with delay or rollout ring): "name@version" – the package is
+	// installed only when this is still its new version (a newer one was not approved yet).
+	Pin []string `json:"pin,omitempty"`
 	// Drivers, Winget (upgrade, Windows): see Group.
 	Drivers bool   `json:"drivers,omitempty"`
 	Winget  string `json:"winget,omitempty"`

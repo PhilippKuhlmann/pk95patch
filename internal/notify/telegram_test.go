@@ -92,6 +92,19 @@ func TestTelegramChatsAndErrors(t *testing.T) {
 	if len(chats) != 2 || chats[0].ID != 4711 || chats[0].Title != "Philipp (@pk)" || chats[1].Title != "Kunde Müller" {
 		t.Fatalf("chats: %+v", chats)
 	}
+	fakeTelegram(t, func(method string, r *http.Request) string {
+		return `{"ok":true,"result":[
+			{"update_id":1,"message":{"chat":{"id":666,"type":"private","first_name":"Philipp"},"text":"/start"}},
+			{"update_id":2,"my_chat_member":{"chat":{"id":-100999,"type":"supergroup","title":"Fremd"}}},
+			{"update_id":3,"message":{"chat":{"id":4711,"type":"private","first_name":"Philipp"},"text":"/pk95 pk95-ab12cd34"}}]}`
+	})
+	if !TelegramCodeOK("pk95-ab12cd34") || TelegramCodeOK("pk95-") || TelegramCodeOK("x") {
+		t.Fatal("code form")
+	}
+	chats, err = TelegramChatsWith(context.Background(), testToken, "pk95-ab12cd34")
+	if err != nil || len(chats) != 1 || chats[0].ID != 4711 {
+		t.Fatalf("with code: %+v %v", chats, err)
+	}
 	bad := "999999:" + strings.Repeat("x", 35)
 	_, err = TelegramChats(context.Background(), bad)
 	if err == nil || !strings.Contains(err.Error(), "Bot-Token ungültig") || strings.Contains(err.Error(), bad) {

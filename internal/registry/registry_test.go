@@ -3,8 +3,10 @@ package registry
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -69,5 +71,25 @@ func TestDigest(t *testing.T) {
 	}
 	if _, err := c.Digest(context.Background(), host+"/library/nginx:nope"); err == nil || !strings.Contains(err.Error(), "nicht gefunden") {
 		t.Errorf("missing tag: %v", err)
+	}
+}
+
+// Behind a proxy the server still checks where a name leads (audit 12/2026).
+func TestProxyNameCheck(t *testing.T) {
+	g := &guard{lookup: func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		switch host {
+		case "intern.example":
+			return []netip.Addr{netip.MustParseAddr("10.1.2.3")}, nil
+		case "mixed.example":
+			return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("192.168.1.1")}, nil
+		case "unknown.example":
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		}
+		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
+	}}
+	for host, want := range map[string]bool{"intern.example": false, "mixed.example": false, "registry-1.docker.io": true, "unknown.example": true} {
+		if err := g.checkName(context.Background(), host); (err == nil) != want {
+			t.Errorf("%s: %v", host, err)
+		}
 	}
 }

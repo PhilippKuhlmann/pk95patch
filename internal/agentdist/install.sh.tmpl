@@ -81,11 +81,12 @@ main() {
 	install -m 0755 "$tmp" /usr/local/bin/pk95patch-agent.new
 	mv -f /usr/local/bin/pk95patch-agent.new /usr/local/bin/pk95patch-agent
 
-	local args=(install --server "$server" --key "$key")
+	# the key goes through the environment: the command line of a process is visible to every user
+	local args=(install --server "$server")
 	if [ -n "$fingerprint" ]; then
 		args+=(--fingerprint "$fingerprint")
 	fi
-	/usr/local/bin/pk95patch-agent "${args[@]}"
+	PK95PATCH_KEY="$key" /usr/local/bin/pk95patch-agent "${args[@]}"
 }
 
 # Everything runs inside main, so a partially downloaded script never executes.

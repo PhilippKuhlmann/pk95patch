@@ -82,7 +82,7 @@ func TestFingerprint(t *testing.T) {
 func TestSelfUpdate(t *testing.T) {
 	good := []byte("#!/bin/sh\necho pk95patch-agent 9.9.9\n")
 	broken := []byte("#!/bin/sh\nexit 1\n")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/agent/download/linux/good":
 			_, _ = w.Write(good)
@@ -96,7 +96,11 @@ func TestSelfUpdate(t *testing.T) {
 	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 	exe := filepath.Join(t.TempDir(), "pk95patch-agent")
 	_ = os.WriteFile(exe, []byte("old"), 0o755)
-	a, _ := New(Config{Server: srv.URL, Token: "tok"}, slog.New(slog.NewTextHandler(new(strings.Builder), nil)))
+	pin := sha256.Sum256(srv.Certificate().Raw)
+	a, err := New(Config{Server: srv.URL, Token: "tok", Fingerprint: hex.EncodeToString(pin[:])}, slog.New(slog.NewTextHandler(new(strings.Builder), nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	a.Exe = exe
 	ctx := context.Background()
 	check := func(name string, u model.AgentUpdate, wantErr bool, wantContent string) {
@@ -118,7 +122,7 @@ func TestSelfUpdate(t *testing.T) {
 	check("missing", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/none", SHA256: sum(good)}, true, "old")
 	// without a protected connection the agent installs nothing
 	cfg := a.Cfg
-	for _, c := range []Config{{Server: "http://patch.example.de"}, {Server: "https://patch.example.de", Insecure: true}} {
+	for _, c := range []Config{{Server: "http://patch.example.de"}, {Server: "https://patch.example.de", Insecure: true}, {Server: "http://127.0.0.1:8443"}, {Server: "http://localhost:8443"}} {
 		a.Cfg = c
 		check("unprotected", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/good", SHA256: sum(good)}, true, "old")
 	}

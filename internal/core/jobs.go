@@ -179,7 +179,7 @@ func (c *Core) execLocal(h model.Host, j model.Job) {
 	if runErr != nil {
 		errMsg = runErr.Error()
 	}
-	c.Complete(j, stdout, stderr, exit, errMsg)
+	_ = c.Complete(j, stdout, stderr, exit, errMsg)
 }
 
 // storeProgress writes the log of a running server-side job every few seconds; the returned
@@ -216,6 +216,26 @@ func (c *Core) JobProgress(hostID string, p model.AgentProgress) error {
 	}
 	if j.HostID != hostID {
 		return store.ErrNotFound
+	}
+	if j.State != model.JobRunning {
+		return nil
+	}
+	// agents send every 4 s: more often only keeps the database busy
+	c.mu.Lock()
+	if c.progAt == nil {
+		c.progAt = map[int64]time.Time{}
+	}
+	now := time.Now()
+	early := now.Sub(c.progAt[p.ID]) < 2*time.Second
+	if !early {
+		if len(c.progAt) > 1000 {
+			clear(c.progAt)
+		}
+		c.progAt[p.ID] = now
+	}
+	c.mu.Unlock()
+	if early {
+		return nil
 	}
 	return c.St.SetJobOutput(p.ID, clipOutput(p.Log))
 }
@@ -353,8 +373,7 @@ func (c *Core) AgentResult(hostID string, r model.AgentResult) error {
 	if j.State != model.JobRunning && j.State != model.JobQueued {
 		return nil // already ended (timeout, repeated delivery); ignore the late answer
 	}
-	c.Complete(j, r.Output, r.Log, r.Exit, r.Error)
-	return nil
+	return c.Complete(j, r.Output, r.Log, r.Exit, r.Error)
 }
 
 // ---- results ----
@@ -376,7 +395,10 @@ func plural(n int, one, many string) string {
 // Complete stores the result of a job and updates the host state. The job is ended first;
 // only the call that actually ended it applies the side effects (inventory, events, reboot),
 // so a repeated or late delivery changes nothing.
-func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg string) {
+//
+// It returns an error only when the database could not store the end: then the agent should
+// deliver again (its result is not lost to a busy database).
+func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg string) error {
 	inv := hostscript.Parse(stdout)
 	if len(inv.Installed) > maxPackages {
 		inv.Installed = inv.Installed[:maxPackages]
@@ -702,8 +724,9 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 	if err := c.St.FinishJob(j); err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
 			log.Printf("finish job %d: %v", j.ID, err)
+			return err
 		}
-		return // ended elsewhere (timeout, repeated delivery): no side effects
+		return nil // ended elsewhere (timeout, repeated delivery): no side effects
 	}
 	for _, f := range after {
 		f()
@@ -711,6 +734,7 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 	if c.planHost(j.HostID) {
 		go c.AdvancePlans()
 	}
+	return nil
 }
 
 func countSecurity(inv hostscript.Inventory) int {
