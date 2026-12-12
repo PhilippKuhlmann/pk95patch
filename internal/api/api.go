@@ -154,6 +154,7 @@ func (s *Server) routes() {
 	a("POST /api/account/passkeys", s.addPasskey)
 	a("DELETE /api/account/passkeys/{id}", s.deletePasskey)
 	a("PUT /api/settings/notify", s.putNotify)
+	a("PUT /api/settings/sessions", s.putSessions)
 	a("POST /api/settings/notify/test", s.testNotify)
 	a("POST /api/settings/telegram/chats", s.telegramChats)
 	a("GET /api/notify/digest", s.digestPreview)
@@ -288,7 +289,7 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			writeErr(w, http.StatusUnauthorized, "Bitte anmelden.")
 			return
 		}
-		u, err := s.C.St.SessionUser(c.Value)
+		u, err := s.C.St.SessionUser(c.Value, s.C.SessionLimits())
 		if err != nil {
 			writeErr(w, http.StatusUnauthorized, "Sitzung abgelaufen, bitte neu anmelden.")
 			return
@@ -296,6 +297,9 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-PK95") != "1" {
 			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
 			return
+		}
+		if userActive(r) {
+			_ = s.C.St.TouchSession(c.Value)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
 	})
@@ -314,11 +318,41 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "instance": s.C.InstanceName(), "demo": s.C.Opt.Demo}
 	resp["passkeys"], _ = s.C.St.HasPasskeys() // offer them on the login page
 	if c, err := r.Cookie(cookieName); err == nil {
-		if u, err := s.C.St.SessionUser(c.Value); err == nil {
-			resp["user"] = u.Username
+		// checked first: a use must not bring a session back that has already ended
+		if ss, err := s.C.St.Session(c.Value, s.C.SessionLimits()); err == nil {
+			if userActive(r) {
+				_ = s.C.St.TouchSession(c.Value)
+				ss, _ = s.C.St.Session(c.Value, s.C.SessionLimits())
+			}
+			resp["user"] = ss.User.Username
+			resp["session"] = map[string]any{"left": ss.Left, "idle_left": ss.IdleLeft, "max": ss.Max, "idle_minutes": s.C.Sessions().IdleMinutes}
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// userActive reports a request the person caused (a change, or a read while they were using
+// the page), as opposed to the page polling in the background. Only these keep a session
+// from ending for inactivity.
+func userActive(r *http.Request) bool {
+	return r.Method != http.MethodGet || r.Header.Get("X-PK95-Active") == "1"
+}
+
+// putSessions stores when sign-ins end.
+func (s *Server) putSessions(w http.ResponseWriter, r *http.Request) {
+	var req core.SessionPolicy
+	if !decode(w, r, &req) {
+		return
+	}
+	if !core.ValidSessionPolicy(req) {
+		fieldErrs(w, map[string]string{"idle_minutes": "Die Abmeldung bei Inaktivität muss vor der Höchstdauer liegen."})
+		return
+	}
+	if err := s.C.St.SetSetting("sessions", req); err != nil {
+		internalErr(w, "sessions", err)
+		return
+	}
+	ok(w)
 }
 
 // maxFails failures within 15 minutes block an address or account.

@@ -147,5 +147,10 @@ Zurück zur [README](../README.md).
   über einen Passwortmanager oder Sicherheitsschlüssel. Hinzufügen braucht das Passwort; Entfernen meldet alle anderen
   Geräte ab; das Passwort bleibt gültig. Voraussetzung: HTTPS mit gültigem Zertifikat und ein Name statt einer
   IP-Adresse. Ein Passkey gilt nur für die Adresse, unter der er angelegt wurde.
+- **Automatische Abmeldung** (*Einstellungen → Abmeldung*): nach einer Zeit ohne Benutzung (15 Minuten bis 8 Stunden,
+  Standard 1 Stunde) und spätestens nach einer Höchstdauer (8 Stunden bis 7 Tage, Standard 12 Stunden). Als Benutzung
+  zählen Klicks, Tasten und Scrollen, nicht das Selbst-Aktualisieren der Seiten. Zwei Minuten vorher fragt die Oberfläche
+  nach („Angemeldet bleiben“). Eine abgelaufene Anmeldung kommt auch nicht zurück, wenn der Browser später wieder
+  geöffnet wird.
 - **Paketsuche** über alle Clients (z. B. `xz-utils`, `log4j`), **Aufträge** mit Protokoll und geänderten Paketen,
   **Ereignisse**.

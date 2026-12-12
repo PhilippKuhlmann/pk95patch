@@ -172,4 +172,8 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   readable for the previous version (the database is not rolled back). While an update is under way `EnqueueUntil` returns
   `ErrUpdating` and the tick rests. Releases: `make release` (signs; publishing is separate). `Base`, `Keys`, `StateDir` can be
   set with `-ldflags -X` for an end-to-end test. Unknown arguments of `pk95patch` end with usage, never start a server.
+- Sign-out (`core/sessions.go` from PK95 ProxBackup, setting `sessions`): idle limit and maximum (`SessionLimits`, column
+  `last_seen`). Only requests the person caused count as use (`userActive`: not GET, or header `X-PK95-Active` that `api()`
+  sets within a minute of a click/key/scroll) – page polling never does. Check the session before `TouchSession`, never the
+  other way round (an ended session must not come back). The page asks two minutes before the end (`checkSession`).
 - Not yet done: PK95 Core mode (app protocol v1, `/core/*`) multiple users.

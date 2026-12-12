@@ -547,6 +547,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings": set, "env_public_url": s.C.Opt.PublicURL, "env_instance": s.C.Opt.Instance,
 		"alert_kinds": core.AlertKinds, "has": has,
+		"sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices},
 		"public_key": s.C.Keys.Public, "key_fingerprint": sshx.Fingerprint(s.C.Keys.Public),
 		"system": map[string]any{"version": s.C.Opt.Version, "data_dir": s.C.Opt.DataDir, "hostname": host,
 			"fingerprint": s.Opt.Fingerprint, "tls": s.Opt.Secure, "demo": s.C.Opt.Demo, "time_zone": time.Now().Format("MST -07:00")},

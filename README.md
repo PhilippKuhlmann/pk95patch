@@ -192,7 +192,7 @@ Fast alles steht in der Oberfläche. Diese Umgebungsvariablen gelten beim Start:
 - Der Server schickt den Agents nie Befehle, nur die Art des Auftrags und geprüfte Parameter. Ausgeführt werden die
   Skripte, die im Agent eingebaut sind.
 - Agents sprechen nur HTTPS und prüfen ein selbst erstelltes Zertifikat anhand seines Fingerabdrucks.
-- Anmeldung mit Passwort oder Passkey.
+- Anmeldung mit Passwort oder Passkey. Ohne Benutzung endet sie nach einer Stunde, spätestens nach 12 Stunden (einstellbar).
 - Nach außen gehen Paketname, Version und Distribution (OSV.dev, endoflife.date), die Namen der Container-Images (an ihre
   Registry) und die Versionsnummer von PK95 Patch (GitHub). Das lässt sich unter *Einstellungen* abschalten.
   Benachrichtigungen gehen an die Dienste, die du einträgst.

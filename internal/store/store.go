@@ -127,6 +127,9 @@ CREATE TABLE pkg_events (
 CREATE UNIQUE INDEX pkg_events_key ON pkg_events (host_id, ts, name, arch, new);
 CREATE INDEX pkg_events_name ON pkg_events (host_id, name);
 `,
+	// last use of a session (sign-out after inactivity); older versions ignore the column
+	`ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0;
+UPDATE sessions SET last_seen = created_at;`,
 }
 
 // ErrNotFound is returned when an object does not exist.
@@ -349,22 +352,73 @@ func hashToken(token string) string {
 // CreateSession stores a new session token.
 func (s *Store) CreateSession(token string, userID int64, ttl time.Duration) error {
 	now := time.Now()
-	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		hashToken(token), userID, now.Unix(), now.Add(ttl).Unix())
+	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)",
+		hashToken(token), userID, now.Unix(), now.Add(ttl).Unix(), now.Unix())
 	return err
 }
 
+// SessionLimits ends a session after Idle without use and at the latest Max after sign-in
+// (0: no limit of that kind).
+type SessionLimits struct{ Idle, Max time.Duration }
+
+// Session is a valid session: its user and how long it still lasts.
+type Session struct {
+	User User
+	// Left is the time until the session ends unless it is used, IdleLeft the part of it the
+	// next use renews; both in seconds.
+	Left, IdleLeft int64
+	// Max is set when Left is bound by the maximum duration, not by inactivity.
+	Max bool
+}
+
 // SessionUser returns the user of a valid session.
-func (s *Store) SessionUser(token string) (User, error) {
-	var id int64
-	err := s.db.QueryRow("SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?", hashToken(token), time.Now().Unix()).Scan(&id)
+func (s *Store) SessionUser(token string, lim SessionLimits) (User, error) {
+	ss, err := s.Session(token, lim)
+	return ss.User, err
+}
+
+// Session returns a valid session; an expired one is removed. Callers check it before they
+// note a use (TouchSession): a use must never bring an ended session back.
+func (s *Store) Session(token string, lim SessionLimits) (Session, error) {
+	var id, created, expires, seen int64
+	err := s.db.QueryRow("SELECT user_id, created_at, expires_at, last_seen FROM sessions WHERE token_hash = ?", hashToken(token)).Scan(&id, &created, &expires, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, ErrNotFound
+		return Session{}, ErrNotFound
 	}
 	if err != nil {
-		return User{}, err
+		return Session{}, err
 	}
-	return s.UserByID(id)
+	now := time.Now().Unix()
+	maxEnd := expires
+	if lim.Max > 0 {
+		maxEnd = min(maxEnd, created+int64(lim.Max.Seconds()))
+	}
+	end := maxEnd
+	idleEnd := int64(0)
+	if lim.Idle > 0 {
+		idleEnd = max(seen, created) + int64(lim.Idle.Seconds())
+		end = min(end, idleEnd)
+	}
+	if end <= now {
+		_ = s.DeleteSession(token)
+		return Session{}, ErrNotFound
+	}
+	u, err := s.UserByID(id)
+	if err != nil {
+		return Session{}, err
+	}
+	ss := Session{User: u, Left: end - now, Max: end == maxEnd}
+	if idleEnd > 0 {
+		ss.IdleLeft = idleEnd - now
+	}
+	return ss, nil
+}
+
+// TouchSession notes that a valid session was used (at most every 15 seconds a write).
+func (s *Store) TouchSession(token string) error {
+	now := time.Now().Unix()
+	_, err := s.db.Exec("UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ?", now, hashToken(token), now-15)
+	return err
 }
 
 // DeleteSession ends a session.

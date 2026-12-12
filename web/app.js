@@ -190,14 +190,14 @@ const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || "")
 
 // ---------- API ----------
 async function api(method, path, body) {
-  const opt = { method, headers: { "X-PK95": "1" }, credentials: "same-origin" };
+  const opt = { method, headers: { "X-PK95": "1", ...(personActive() ? { "X-PK95-Active": "1" } : {}) }, credentials: "same-origin" };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   let res;
   try { res = await fetch(path, opt); } catch (e) { throw Object.assign(new Error("Server nicht erreichbar."), { network: true }); }
   let data = {};
   try { data = await res.json(); } catch (e) { /* empty */ }
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/setup") && !path.startsWith("/api/account")) {
-    state.user = null; render(); throw new Error(data.error || "Bitte anmelden.");
+    if (state.user) sessionEnded(); throw new Error(data.error || "Bitte anmelden.");
   }
   if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
   return data;
@@ -206,6 +206,58 @@ const GET = (p) => api("GET", p);
 const POST = (p, b) => api("POST", p, b ?? {});
 const PUT = (p, b) => api("PUT", p, b ?? {});
 const DEL = (p) => api("DELETE", p);
+
+// ---------- end of a sign-in ----------
+// A sign-in ends after a time without use (and at the latest after a maximum duration).
+// The pages poll in the background; only requests shortly after a click, key or scroll of
+// the person carry X-PK95-Active and count as use.
+let lastInput = Date.now();
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+function personActive() { return Date.now() - lastInput < 60000; }
+let sessionDlg = null;
+function sessionEnded() {
+  state.user = null; state.ov = null; state.expired = true;
+  qsa("dialog[open]").forEach((d) => d.close());
+  render();
+}
+async function checkSession() {
+  if (!state.user) return;
+  let s;
+  try { s = await GET("/api/session"); } catch (e) { return; } // server away: the next round asks again
+  if (!state.user) return;
+  if (!s.user) return sessionEnded();
+  const ss = s.session;
+  if (ss && ss.left <= 120 && !(ss.max && state.maxWarned)) sessionWarning(ss);
+  else if (sessionDlg && ss && ss.left > 120) sessionDlg.close();
+}
+setInterval(checkSession, 30000);
+// After a sleeping laptop wakes up the interval may be late: ask at once.
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkSession(); });
+const idleText = (m) => m === 60 ? "einer Stunde" : m > 60 ? `${m / 60} Stunden` : `${m} Minuten`;
+function sessionWarning(ss) {
+  const end = Date.now() + ss.left * 1000;
+  if (sessionDlg) { sessionDlg.dataset.end = end; return; }
+  if (ss.max) state.maxWarned = true;
+  const d = sessionDlg = openDialog(`<div class="dlg-head"><span class="dlg-ic">${icon("clock")}</span><div class="grow">
+      <div class="dlg-title">${ss.max ? "Anmeldung endet bald" : "Abmeldung wegen Inaktivität"}</div>
+      <p class="dlg-text">${ss.max ? "Eine Anmeldung gilt nur begrenzt lange." : `Nach ${idleText(ss.idle_minutes)} ohne Benutzung endet die Anmeldung.`} Abmeldung in <b class="mono" data-left></b>.</p></div></div>
+    <div class="dlg-foot" style="margin-top:20px"><button class="btn gray" type="button" data-out>Jetzt abmelden</button>${ss.max
+      ? `<button class="btn" type="button" data-close>Verstanden</button>` : `<button class="btn" type="button" data-stay autofocus>Angemeldet bleiben</button>`}</div>`);
+  d.dataset.end = end;
+  const out = qs("[data-left]", d);
+  const tick = () => {
+    const left = Math.max(0, Math.round((Number(d.dataset.end) - Date.now()) / 1000));
+    out.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left === 0) { clearInterval(timer); checkSession(); }
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+  d.addEventListener("close", () => { clearInterval(timer); sessionDlg = null; });
+  const stay = qs("[data-stay]", d), close = qs("[data-close]", d);
+  if (stay) stay.onclick = async () => { lastInput = Date.now(); stay.disabled = true; await GET("/api/session").catch(() => {}); d.close(); };
+  if (close) close.onclick = () => d.close();
+  qs("[data-out]", d).onclick = async () => { d.close(); await POST("/api/logout").catch(() => {}); state.user = null; state.ov = null; render(); };
+}
 
 // ---------- toasts ----------
 function toast(text, kind = "ok") {
@@ -708,7 +760,7 @@ async function passkeyPanel(box) {
 
 function loginPage() {
   const pk = state.passkeys && !passkeyBlock();
-  app.innerHTML = sheet("Anmeldung", `${pk ? `<div class="pk-login"><div class="form-error" hidden></div><button class="btn block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button><div class="pk-or"><span>oder mit Passwort</span></div></div>` : ""}<form novalidate>
+  app.innerHTML = sheet("Anmeldung", `${state.expired ? `<div style="margin-bottom:16px">${callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Bitte neu anmelden.")}</div>` : ""}${pk ? `<div class="pk-login"><div class="form-error" hidden></div><button class="btn block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button><div class="pk-or"><span>oder mit Passwort</span></div></div>` : ""}<form novalidate>
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
@@ -720,13 +772,13 @@ function loginPage() {
     const box = pb.parentElement, html = pb.innerHTML;
     showErrors(box, null); showErrors(form, null);
     pb.disabled = true; pb.innerHTML = `<span class="spinner"></span> Warte auf den Passkey …`;
-    try { const r = await passkeyLogin(); state.user = r.user; app.innerHTML = ""; render(); }
+    try { const r = await passkeyLogin(); state.user = r.user; state.expired = false; state.maxWarned = false; lastInput = Date.now(); app.innerHTML = ""; render(); }
     catch (err) { pb.disabled = false; pb.innerHTML = html; showErrors(box, err); }
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
     const v = formValues(form);
-    try { const r = await POST("/api/login", v); state.user = r.user || v.username; app.innerHTML = ""; render(); }
+    try { const r = await POST("/api/login", v); state.user = r.user || v.username; state.expired = false; state.maxWarned = false; lastInput = Date.now(); app.innerHTML = ""; render(); }
     catch (err) { showErrors(form, err); }
   };
 }
@@ -2805,7 +2857,12 @@ PAGES["/settings"] = async (el, token) => {
         ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
         ${field({ name: "new", label: "Neues Passwort", type: "password", autocomplete: "new-password", hint: "Mindestens 10 Zeichen. Passkeys bleiben gültig." })}
       </div><div style="margin-top:16px"><button class="btn" type="submit">Passwort ändern</button></div></form></div>
-    <div class="panel" data-passkeys></div></div>
+    <div class="panel" data-passkeys></div>
+    <div class="panel"><div class="panel-head"><div class="panel-title">Abmeldung</div></div>
+      <form data-sessions novalidate><div class="form-error" hidden></div><div class="form-grid">
+        ${field({ name: "idle_minutes", label: "Ohne Benutzung abmelden nach", type: "select", value: r.sessions.idle_minutes, options: r.session_choices.idle_minutes.slice().sort((a, b) => a - b).map((m) => [m, m < 60 ? `${m} Minuten` : m === 60 ? "1 Stunde" : `${m / 60} Stunden`]), hint: "Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Zwei Minuten vorher fragt die Oberfläche nach." })}
+        ${field({ name: "max_hours", label: "Höchstens angemeldet", type: "select", value: r.sessions.max_hours, options: r.session_choices.max_hours.slice().sort((a, b) => a - b).map((h) => [h, h % 24 ? `${h} Stunden` : h === 24 ? "1 Tag" : `${h / 24} Tage`]), hint: "Danach ist eine neue Anmeldung nötig, auch bei Benutzung." })}
+      </div><div style="margin-top:16px"><button class="btn" type="submit">Speichern</button></div></form></div></div>
     <div class="panel set-wide" data-update id="update">${loadingPanel()}</div>
     <div class="panel set-wide"><div class="panel-head"><div class="panel-title">System</div></div><table class="kv">
       <tr><td>Version</td><td>PK95 Patch ${esc(sys.version)}${sys.demo ? " " + pill("Demo", "blue") : ""}</td></tr>
@@ -2902,6 +2959,13 @@ PAGES["/settings"] = async (el, token) => {
     qsa('[name="tg_pick"]', tgBox).forEach((x) => x.onchange = () => set1(chats[+x.value]));
   });
   passkeyPanel(qs("[data-passkeys]", el)).catch(toastErr);
+  const sf = qs("[data-sessions]", el);
+  sf.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formValues(sf);
+    try { showErrors(sf, null); await PUT("/api/settings/sessions", { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) }); toast("Gespeichert. Gilt sofort für alle Anmeldungen."); }
+    catch (err) { showErrors(sf, err); }
+  };
   updatePanel(qs("[data-update]", el), () => token === pageToken).catch(toastErr);
   const pf = qs("[data-pw]", el);
   pf.onsubmit = async (e) => {
