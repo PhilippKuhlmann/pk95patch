@@ -140,22 +140,25 @@ Zurück zur [README](../README.md).
   Quorum, Ceph nicht gesund, 2 Knoten ohne
   QDevice mit HA, zu wenige Knoten online). Bei jedem Problem hält der Plan an: fortsetzen, Schritt überspringen
   oder abbrechen. Knoten ohne Agent dienen nur als Ziel. Während ein Plan läuft, lässt die Richtlinie die Knoten in Ruhe.
-- **Benachrichtigungen** per E-Mail, Telegram, ntfy, Gotify oder Webhook (Code aus PK95 Monitoring): Auslöser
-  einzeln wählbar (fehlgeschlagene Installation, Client nicht erreichbar, Agent offline/wieder da, Neustart
+- **Benachrichtigungen** (eigener Menüpunkt unter Einrichtung, Reiter *Kanäle*, *Was melden*, *Berichte*) per E-Mail,
+  Telegram, ntfy, Gotify oder Webhook (Code aus PK95 Monitoring): Auslöser einzeln wählbar (fehlgeschlagene Installation, Client nicht erreichbar, Agent offline/wieder da, Neustart
   fehlgeschlagen oder zurückgestellt, neue kritische behebbare Lücke, Support-Ende, geänderter SSH-Host-Schlüssel,
   verpasste Frist …). Alles innerhalb von 30 Sekunden geht gebündelt als eine Nachricht raus. Dazu ein täglicher
-  oder wöchentlicher Bericht (Vorschau unter *Einstellungen*). Telegram: „Chat-ID ermitteln“ nennt einen Code, den man
+  oder wöchentlicher Bericht (Vorschau unter *Benachrichtigungen → Berichte*). Telegram: „Chat-ID ermitteln“ nennt einen Code, den man
   dem Bot schickt (`/pk95 <code>`, bei Gruppen in die Gruppe) – nur Chats mit diesem Code werden angeboten. Gespeicherte
   Passwörter und Tokens bleiben nur für dasselbe Ziel erhalten: Wer SMTP-Server, -Benutzer, Webhook-Adresse oder -Art
   ändert, gibt sie neu ein. Gotify bekommt das Token im Header `X-Gotify-Key`.
 - **Patch-Bericht als PDF** pro Monat: Installationen, aktualisierte Pakete je Client (vorher/nachher), Neustarts,
   Dienst-Neustarts, offene Punkte und der aktuelle Stand – zum Herunterladen (*Aufträge*) und auf Wunsch am 1. des
   Monats automatisch per Mail/Telegram.
-- **Anmeldung mit Passkey** (*Einstellungen → Passkeys*): Fingerabdruck, Gesicht oder Geräte-PIN statt Passwort, auch
+- **Einstellungen** in Reitern: *Allgemein* (Name, Adresse für Agents, Prüfintervall, Verlauf, Agent-Updates, Abgleich),
+  *Aktualisierung* (PK95 Patch selbst), *Anmeldung* (Passwort, Passkeys, Abmeldung), *System* (Version, Pfade, HTTPS,
+  SSH-Schlüssel). Alte Links auf `/settings#update` führen zum Reiter *Aktualisierung*.
+- **Anmeldung mit Passkey** (*Einstellungen → Anmeldung*): Fingerabdruck, Gesicht oder Geräte-PIN statt Passwort, auch
   über einen Passwortmanager oder Sicherheitsschlüssel. Hinzufügen braucht das Passwort; Entfernen meldet alle anderen
   Geräte ab; das Passwort bleibt gültig. Voraussetzung: HTTPS mit gültigem Zertifikat und ein Name statt einer
   IP-Adresse. Ein Passkey gilt nur für die Adresse, unter der er angelegt wurde.
-- **Automatische Abmeldung** (*Einstellungen → Abmeldung*): nach einer Zeit ohne Benutzung (15 Minuten bis 8 Stunden,
+- **Automatische Abmeldung** (*Einstellungen → Anmeldung*): nach einer Zeit ohne Benutzung (15 Minuten bis 8 Stunden,
   Standard 1 Stunde) und spätestens nach einer Höchstdauer (8 Stunden bis 7 Tage, Standard 12 Stunden). Als Benutzung
   zählen Klicks, Tasten und Scrollen, nicht das Selbst-Aktualisieren der Seiten. Zwei Minuten vorher fragt die Oberfläche
   nach („Angemeldet bleiben“). Eine abgelaufene Anmeldung kommt auch nicht zurück, wenn der Browser später wieder

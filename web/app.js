@@ -516,11 +516,12 @@ const NAV = [
   { path: "/jobs", label: "Aufträge", icon: "list" },
   { path: "/proxmox", label: "Proxmox-Patchplan", icon: "sync" },
   { path: "/calendar", label: "Wartungskalender", icon: "calendar" },
-  { path: "/events", label: "Ereignisse", icon: "bell" },
+  { path: "/events", label: "Ereignisse", icon: "eventlog" },
   { head: "Einrichtung" },
   { path: "/policies", label: "Update-Richtlinien", icon: "calendar" },
   { path: "/blocks", label: "Update-Sperren", icon: "lock" },
   { path: "/agents", label: "Agents & SSH", icon: "download" },
+  { path: "/notifications", label: "Benachrichtigungen", icon: "bell" },
   { path: "/settings", label: "Einstellungen", icon: "cog" },
 ];
 
@@ -647,6 +648,8 @@ const PAGES = {};
 function route(p) {
   if (PAGES[p]) return PAGES[p];
   if (/^\/hosts\/[^/]+$/.test(p)) return PAGES["/hosts/:id"];
+  const tabbed = ["/settings", "/notifications"].find((k) => p.startsWith(k + "/"));
+  if (tabbed) return PAGES[tabbed];
   return PAGES["/"];
 }
 
@@ -2838,12 +2841,36 @@ async function updatePanel(box, alive) {
   if (info.phase === "requested" || info.phase === "running") poll();
 }
 
+// tabbar: tabs below the page head (same as PK95 ProxBackup); tabs are [path, label, icon].
+function tabbar(base, tabs, cur, label, dot = "") {
+  return `<nav class="tabbar" aria-label="${esc(label)}">${tabs.map(([k, l, ic]) =>
+    `<a href="${base}${k ? "/" + k : ""}" data-go ${k === cur ? 'aria-current="page"' : ""}>${icon(ic)}<span>${esc(l)}</span>${k && k === dot ? '<span class="tab-dot" data-tab-dot hidden></span>' : ""}</a>`).join("")}</nav>`;
+}
+const tabOf = (base, tabs) => {
+  const k = location.pathname.slice(base.length).replace(/^\//, "").split("/")[0];
+  return (tabs.find((t) => t[0] === k) || tabs[0])[0];
+};
+
+// ---------- Einstellungen ----------
+const SET_TABS = [["", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["account", "Anmeldung", "key"], ["system", "System", "server"]];
+const SET_PAGES = {};
+
 PAGES["/settings"] = async (el, token) => {
+  // older links pointed at the update panel with #update
+  if (location.hash === "#update" && location.pathname === "/settings") history.replaceState({}, "", "/settings/update");
+  const cur = tabOf("/settings", SET_TABS);
   const r = await GET("/api/settings");
   if (token !== pageToken) return;
-  const s = r.settings, sys = r.system || {}, n = s.notify || {}, has = r.has || {};
-  el.innerHTML = pageHead("Einstellungen", "") + `<div class="grid">
-    <div class="panel"><div class="panel-head"><div class="panel-title">Allgemein</div></div>
+  el.innerHTML = pageHead("Einstellungen", "") + tabbar("/settings", SET_TABS, cur, "Bereiche der Einstellungen", "update") + `<div data-tab></div>`;
+  GET("/api/update").then((u) => { const d = qs("[data-tab-dot]", el); if (d && u.available && cur !== "update") d.hidden = false; }).catch(() => {});
+  const on = qs('.tabbar [aria-current="page"]', el);
+  if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
+  await SET_PAGES[cur](qs("[data-tab]", el), r, token);
+};
+
+SET_PAGES[""] = async (box, r) => {
+  const s = r.settings;
+  box.innerHTML = `<div class="grid set-one"><div class="panel"><div class="panel-head"><div class="panel-title">Allgemein</div></div>
       <form data-general novalidate><div class="form-error" hidden></div><div class="form-grid">
         ${field({ name: "instance", label: "Name dieser Installation", value: r.env_instance || s.instance, hint: r.env_instance ? "Gesetzt über PK95PATCH_INSTANCE." : "Erscheint oben neben dem Logo, z. B. der Kundenname." })}
         ${field({ name: "public_url", label: "Adresse für Agents", value: r.env_public_url || s.public_url, mono: true, placeholder: "https://patch.example.de:8445", hint: r.env_public_url ? "Gesetzt über PK95PATCH_PUBLIC_URL." : "Leer = aus der Adresse im Browser." })}
@@ -2851,8 +2878,31 @@ PAGES["/settings"] = async (el, token) => {
         ${field({ name: "keep_days", label: "Verlauf aufbewahren (Tage)", type: "number", value: s.keep_days, min: 7, max: 3650 })}
         ${field({ name: "agent_update", type: "checkbox", label: "Agents automatisch aktualisieren", value: !s.no_agent_update, wide: true, hint: "Läuft ein Agent mit einer anderen Version als dieser Server, lädt er die neue Version (SHA-256 geprüft), tauscht sich aus und startet neu – nur wenn gerade kein Auftrag läuft." })}
         ${field({ name: "online", type: "checkbox", label: "Sicherheitslücken und Support-Ende abgleichen", value: s.online, wide: true, hint: "Fragt OSV.dev und endoflife.date nach den Versionen der wichtigen Pakete (nur Paketname, Version und Distribution werden übertragen)." })}
-      </div><div style="margin-top:16px"><button class="btn" type="submit">Speichern</button></div></form></div>
-    <div class="set-col"><div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
+      </div><div style="margin-top:16px"><button class="btn" type="submit">Speichern</button></div></form></div></div>`;
+  const gf = qs("[data-general]", box);
+  gf.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formValues(gf);
+    try {
+      showErrors(gf, null);
+      const body = { ...s, ...v, scan_interval: Number(v.scan_interval), keep_days: Number(v.keep_days), no_agent_update: !v.agent_update };
+      delete body.agent_update;
+      await PUT("/api/settings", body);
+      Object.assign(s, body);
+      if (!r.env_instance) setInstance(v.instance);
+      toast("Gespeichert.");
+    } catch (err) { showErrors(gf, err); }
+  };
+};
+
+SET_PAGES.update = async (box, r, token) => {
+  box.innerHTML = `<div class="grid set-one"><div class="panel" data-update>${loadingPanel()}</div></div>`;
+  await updatePanel(qs("[data-update]", box), () => token === pageToken);
+};
+
+SET_PAGES.account = async (box, r) => {
+  box.innerHTML = `<div class="grid">
+    <div class="panel"><div class="panel-head"><div class="panel-title">Passwort ändern</div></div>
       <form data-pw novalidate><div class="form-error" hidden></div><div class="form-grid">
         ${field({ name: "old", label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" })}
         ${field({ name: "new", label: "Neues Passwort", type: "password", autocomplete: "new-password", hint: "Mindestens 10 Zeichen. Passkeys bleiben gültig." })}
@@ -2862,88 +2912,103 @@ PAGES["/settings"] = async (el, token) => {
       <form data-sessions novalidate><div class="form-error" hidden></div><div class="form-grid">
         ${field({ name: "idle_minutes", label: "Ohne Benutzung abmelden nach", type: "select", value: r.sessions.idle_minutes, options: r.session_choices.idle_minutes.slice().sort((a, b) => a - b).map((m) => [m, m < 60 ? `${m} Minuten` : m === 60 ? "1 Stunde" : `${m / 60} Stunden`]), hint: "Seiten, die sich selbst aktualisieren, zählen nicht als Benutzung. Zwei Minuten vorher fragt die Oberfläche nach." })}
         ${field({ name: "max_hours", label: "Höchstens angemeldet", type: "select", value: r.sessions.max_hours, options: r.session_choices.max_hours.slice().sort((a, b) => a - b).map((h) => [h, h % 24 ? `${h} Stunden` : h === 24 ? "1 Tag" : `${h / 24} Tage`]), hint: "Danach ist eine neue Anmeldung nötig, auch bei Benutzung." })}
-      </div><div style="margin-top:16px"><button class="btn" type="submit">Speichern</button></div></form></div></div>
-    <div class="panel set-wide" data-update id="update">${loadingPanel()}</div>
-    <div class="panel set-wide"><div class="panel-head"><div class="panel-title">System</div></div><table class="kv">
+      </div><div style="margin-top:16px"><button class="btn" type="submit">Speichern</button></div></form></div></div>`;
+  const pf = qs("[data-pw]", box);
+  pf.onsubmit = async (e) => {
+    e.preventDefault();
+    try { showErrors(pf, null); await POST("/api/account/password", formValues(pf)); pf.reset(); toast("Passwort geändert."); }
+    catch (err) { showErrors(pf, err); }
+  };
+  const sf = qs("[data-sessions]", box);
+  sf.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = formValues(sf);
+    try { showErrors(sf, null); await PUT("/api/settings/sessions", { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) }); toast("Gespeichert. Gilt sofort für alle Anmeldungen."); }
+    catch (err) { showErrors(sf, err); }
+  };
+  await passkeyPanel(qs("[data-passkeys]", box));
+};
+
+SET_PAGES.system = async (box, r) => {
+  const sys = r.system || {};
+  box.innerHTML = `<div class="grid set-one"><div class="panel"><div class="panel-head"><div class="panel-title">System</div></div><table class="kv">
       <tr><td>Version</td><td>PK95 Patch ${esc(sys.version)}${sys.demo ? " " + pill("Demo", "blue") : ""}</td></tr>
       <tr><td>Rechner</td><td>${esc(sys.hostname)}</td></tr>
       <tr><td>Datenverzeichnis</td><td class="mono small">${esc(sys.data_dir)}</td></tr>
       <tr><td>Zeitzone</td><td>${esc(sys.time_zone)} <span class="muted small">– Wartungsfenster gelten in dieser Zeit (Umgebungsvariable TZ)</span></td></tr>
       <tr><td>HTTPS</td><td>${sys.tls ? `aktiv<div class="t-sub mono">${esc(sys.fingerprint)}</div>` : "aus (hinter Reverse-Proxy)"}</td></tr>
       <tr><td>SSH-Schlüssel</td><td><span class="mono small">${esc(r.key_fingerprint)}</span><div class="t-sub">Datei ssh_ed25519 im Datenverzeichnis</div></td></tr>
-    </table></div></div>
-    <div class="panel notify-panel"><div class="panel-head"><div class="panel-title">Benachrichtigungen</div></div>
-      <p class="panel-intro">Was innerhalb von 30 Sekunden anfällt, kommt als eine Nachricht – nach einem Wartungsfenster also keine Flut. „Testnachricht senden“ prüft die Eingaben, ohne zu speichern.</p>
-      <form data-notify novalidate><div class="form-error" hidden></div>
-        <div class="section"><div class="section-title">E-Mail</div><div class="form-grid">
-          ${field({ name: "mail_enabled", label: "Per E-Mail", type: "checkbox", value: n.mail_enabled, wide: true })}
-          ${field({ name: "smtp_host", label: "SMTP-Server", value: n.smtp_host, mono: true, placeholder: "smtp.example.de" })}
-          ${field({ name: "smtp_port", label: "Port", type: "number", value: n.smtp_port || 587 })}
-          ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security || "starttls", options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]] })}
-          ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
-          ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: has.smtp_password ? "unverändert" : "" })}
-          ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "patch@example.de" })}
-          ${field({ name: "mail_to", label: "Empfänger", value: n.mail_to, placeholder: "ich@example.de, …", wide: true })}
-          ${field({ name: "mail_links", label: "Knopf „Ansehen“ in Mails", type: "checkbox", value: n.mail_links, wide: true, hint: "Nur sinnvoll, wenn die Empfänger sich bei PK95 Patch anmelden können." })}
-        </div></div>
-        <div class="section"><div class="section-title">Push</div><div class="form-grid">
-          ${field({ name: "hook_enabled", label: "Per Push (ntfy, Gotify, Webhook)", type: "checkbox", value: n.hook_enabled, wide: true })}
-          ${field({ name: "hook_kind", label: "Art", type: "select", value: n.hook_kind || "ntfy", options: [["ntfy", "ntfy"], ["gotify", "Gotify"], ["json", "Webhook (JSON)"]] })}
-          ${field({ name: "hook_url", label: "URL", value: n.hook_url, mono: true, placeholder: "https://ntfy.sh/mein-thema", wide: true })}
-          ${field({ name: "hook_token", label: "Token (optional)", type: "password", placeholder: has.hook_token ? "unverändert" : "" })}
-        </div></div>
-        <div class="section"><div class="section-title">Telegram</div><div class="form-grid">
-          ${field({ name: "telegram_enabled", label: "Per Telegram", type: "checkbox", value: n.telegram_enabled, wide: true, hint: "Bot bei @BotFather anlegen (/newbot), Token eintragen und „Chat-ID ermitteln“ – die Seite nennt dann einen Code, den du dem Bot schickst." })}
-          ${field({ name: "telegram_token", label: "Bot-Token", type: "password", mono: true, placeholder: has.telegram_token ? "unverändert" : "123456789:AA…", wide: true })}
-          ${field({ name: "telegram_chat", label: "Chat-ID", value: n.telegram_chat, mono: true, placeholder: "z. B. 123456789 oder -100…", button: "Chat-ID ermitteln", wide: true })}
-          ${field({ type: "html", name: "telegram_found", wide: true, html: `<div data-tg-chats></div>` })}
-        </div></div>
-        <div class="section"><div class="section-title">Benachrichtigen bei</div>
-          <div class="kind-list">${(r.alert_kinds || []).map((k) => `<label class="check"><input type="checkbox" data-kind="${esc(k.key)}" ${(n.kinds || {})[k.key] ? "checked" : ""}><span class="ct"><span>${esc(k.label)}</span>${k.hint ? `<small>${esc(k.hint)}</small>` : ""}</span></label>`).join("")}</div></div>
-        <div class="section"><div class="section-title">Bericht</div><div class="form-grid">
-          ${field({ name: "digest", label: "Zusammenfassung verschicken", type: "select", value: n.digest || "off", options: [["off", "Nein"], ["daily", "Täglich"], ["weekly", "Wöchentlich (montags)"]], hint: "Stand aller Clients: Sicherheitsupdates, Neustarts, behebbare Lücken, Support-Ende, Fehler – und was installiert wurde." })}
-          ${field({ name: "digest_hour", label: "Uhrzeit", type: "select", value: n.digest_hour ?? 7, options: [...Array(24).keys()].map((h) => [h, `${String(h).padStart(2, "0")}:00 Uhr`]) })}
-          ${field({ name: "report", label: "Monatlichen Patch-Bericht als PDF verschicken", type: "checkbox", value: !!n.report, wide: true, hint: "Am 1. des Monats zur gewählten Uhrzeit: Installationen, aktualisierte Pakete pro Client, Neustarts, offene Punkte des Vormonats – als PDF-Anhang (Mail, Telegram)." })}
-        </div></div>
-        <div class="flex" style="margin-top:16px;flex-wrap:wrap;gap:8px"><button class="btn" type="submit">Speichern</button><button class="btn gray" type="button" data-ntest>Testnachricht senden</button>
-          <a class="btn gray" href="/api/notify/digest" target="_blank" rel="noopener">${icon("eye")} Bericht ansehen</a><button class="btn gray" type="button" data-dsend>${icon("bell")} Bericht jetzt senden</button><button class="btn gray" type="button" data-report>${icon("download")} Patch-Bericht (PDF)…</button></div>
-      </form></div>`;
-  const gf = qs("[data-general]", el);
-  gf.onsubmit = async (e) => {
-    e.preventDefault();
-    const v = formValues(gf);
-    try {
-      showErrors(gf, null);
-      const body = { ...s, ...v, scan_interval: Number(v.scan_interval), keep_days: Number(v.keep_days), no_agent_update: !v.agent_update };
-      delete body.agent_update;
-      await PUT("/api/settings", body);
-      Object.assign(s, v);
-      if (!r.env_instance) setInstance(v.instance);
-      toast("Gespeichert.");
-    } catch (err) { showErrors(gf, err); }
+    </table></div></div>`;
+};
+
+// ---------- Benachrichtigungen ----------
+const NOTIFY_TABS = [["", "Kanäle", "bell"], ["events", "Was melden", "list"], ["reports", "Berichte", "calendar"]];
+const NOTIFY_PAGES = {};
+
+PAGES["/notifications"] = async (el, token) => {
+  const cur = tabOf("/notifications", NOTIFY_TABS);
+  const r = await GET("/api/settings");
+  if (token !== pageToken) return;
+  el.innerHTML = pageHead("Benachrichtigungen", "Was innerhalb von 30 Sekunden anfällt, kommt als eine Nachricht – nach einem Wartungsfenster also keine Flut.") +
+    tabbar("/notifications", NOTIFY_TABS, cur, "Bereiche der Benachrichtigungen") + `<div data-tab></div>`;
+  const n = r.settings.notify || {};
+  // every tab saves the whole notification settings: its own fields over the stored ones
+  // (empty secrets stay unchanged as long as the destination does)
+  const save = async (form, v, msg = "Benachrichtigungen gespeichert.") => {
+    try { showErrors(form, null); await PUT("/api/settings/notify", { ...n, ...v }); Object.assign(n, v); toast(msg); return true; }
+    catch (err) { showErrors(form, err); return false; }
   };
-  // notifications
-  const nf = qs("[data-notify]", el);
+  await NOTIFY_PAGES[cur](qs("[data-tab]", el), r, n, save);
+};
+
+NOTIFY_PAGES[""] = async (box, r, n, save) => {
+  const has = r.has || {};
+  box.innerHTML = `<form data-notify novalidate><div class="form-error notify-err" hidden></div><div class="grid">
+    <div class="panel"><div class="panel-head"><div class="panel-title">E-Mail</div></div><div class="form-grid">
+      ${field({ name: "mail_enabled", label: "Per E-Mail", type: "checkbox", value: n.mail_enabled, wide: true })}
+      ${field({ name: "smtp_host", label: "SMTP-Server", value: n.smtp_host, mono: true, placeholder: "smtp.example.de" })}
+      ${field({ name: "smtp_port", label: "Port", type: "number", value: n.smtp_port || 587 })}
+      ${field({ name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security || "starttls", options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]] })}
+      ${field({ name: "smtp_user", label: "Benutzer", value: n.smtp_user })}
+      ${field({ name: "smtp_password", label: "Passwort", type: "password", placeholder: has.smtp_password ? "unverändert" : "" })}
+      ${field({ name: "mail_from", label: "Absender", value: n.mail_from, placeholder: "patch@example.de" })}
+      ${field({ name: "mail_to", label: "Empfänger", value: n.mail_to, placeholder: "ich@example.de, …", wide: true })}
+      ${field({ name: "mail_links", label: "Knopf „Ansehen“ in Mails", type: "checkbox", value: n.mail_links, wide: true, hint: "Nur sinnvoll, wenn die Empfänger sich bei PK95 Patch anmelden können." })}
+    </div></div>
+    <div class="set-col">
+      <div class="panel"><div class="panel-head"><div class="panel-title">Telegram</div></div><div class="form-grid">
+        ${field({ name: "telegram_enabled", label: "Per Telegram", type: "checkbox", value: n.telegram_enabled, wide: true, hint: "Bot bei @BotFather anlegen (/newbot), Token eintragen und „Chat-ID ermitteln“ – die Seite nennt dann einen Code, den du dem Bot schickst." })}
+        ${field({ name: "telegram_token", label: "Bot-Token", type: "password", mono: true, placeholder: has.telegram_token ? "unverändert" : "123456789:AA…", wide: true })}
+        ${field({ name: "telegram_chat", label: "Chat-ID", value: n.telegram_chat, mono: true, placeholder: "z. B. 123456789 oder -100…", button: "Chat-ID ermitteln", wide: true })}
+        ${field({ type: "html", name: "telegram_found", wide: true, html: `<div data-tg-chats></div>` })}
+      </div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Push</div></div><div class="form-grid">
+        ${field({ name: "hook_enabled", label: "Per Push (ntfy, Gotify, Webhook)", type: "checkbox", value: n.hook_enabled, wide: true })}
+        ${field({ name: "hook_kind", label: "Art", type: "select", value: n.hook_kind || "ntfy", options: [["ntfy", "ntfy"], ["gotify", "Gotify"], ["json", "Webhook (JSON)"]] })}
+        ${field({ name: "hook_token", label: "Token (optional)", type: "password", placeholder: has.hook_token ? "unverändert" : "" })}
+        ${field({ name: "hook_url", label: "URL", value: n.hook_url, mono: true, placeholder: "https://ntfy.sh/mein-thema", wide: true })}
+      </div></div>
+    </div></div>
+    <div class="notify-actions"><button class="btn" type="submit">Speichern</button><button class="btn gray" type="button" data-ntest>Testnachricht senden</button>
+      <span class="muted small">Die Testnachricht prüft die Eingaben, ohne zu speichern.</span></div></form>`;
+  const nf = qs("[data-notify]", box);
   const nv = () => {
     const v = formValues(nf);
     delete v.tg_pick; delete v.telegram_found;
-    v.smtp_port = Number(v.smtp_port) || 587; v.digest_hour = Number(v.digest_hour) || 0;
-    v.kinds = Object.fromEntries(qsa("[data-kind]", nf).map((c) => [c.dataset.kind, c.checked]));
+    v.smtp_port = Number(v.smtp_port) || 587;
     return v;
   };
   nf.onsubmit = async (e) => {
     e.preventDefault();
-    try { showErrors(nf, null); await PUT("/api/settings/notify", nv()); toast("Benachrichtigungen gespeichert."); }
-    catch (err) { showErrors(nf, err); }
+    const v = nv();
+    if (!(await save(nf, v))) return;
+    // a saved secret is not kept in the page: empty again means "unchanged"
+    ["smtp_password", "hook_token", "telegram_token"].forEach((k) => { const i = qs(`[name="${k}"]`, nf); if (i.value) { i.value = ""; i.placeholder = "unverändert"; } n[k] = ""; });
   };
   qs("[data-ntest]", nf).onclick = (e) => run(e.currentTarget, async () => {
     showErrors(nf, null);
-    try { await POST("/api/settings/notify/test", nv()); toast("Testnachricht verschickt."); } catch (err) { showErrors(nf, err); }
+    try { await POST("/api/settings/notify/test", { ...n, ...nv() }); toast("Testnachricht verschickt."); } catch (err) { showErrors(nf, err); }
   });
-  qs("[data-report]", nf).onclick = () => reportDialog();
-  qs("[data-dsend]", nf).onclick = (e) => run(e.currentTarget, async () => {
-    await POST(`/api/notify/digest?period=${qs('[name="digest"]', nf).value === "weekly" ? "weekly" : "daily"}`);
-  }, "Bericht verschickt (mit den gespeicherten Einstellungen).");
   const tgBtn = qs('[data-fbtn="telegram_chat"]', nf), tgBox = qs("[data-tg-chats]", nf);
   // The chat must prove it is ours: only chats that sent this code count (anyone can write to a bot).
   const tgCode = "pk95-" + Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
@@ -2961,21 +3026,34 @@ PAGES["/settings"] = async (el, token) => {
     tgBox.innerHTML = `<div class="fl">Welcher Chat?</div><div class="radio-cards">${chats.map((c, i) => `<label class="radio-card"><input type="radio" name="tg_pick" value="${i}"><span><b>${esc(c.title || String(c.id))}</b><small>${esc(kind[c.type] || c.type)} · <span class="mono">${esc(c.id)}</span></small></span></label>`).join("")}</div>`;
     qsa('[name="tg_pick"]', tgBox).forEach((x) => x.onchange = () => set1(chats[+x.value]));
   });
-  passkeyPanel(qs("[data-passkeys]", el)).catch(toastErr);
-  const sf = qs("[data-sessions]", el);
-  sf.onsubmit = async (e) => {
+};
+
+NOTIFY_PAGES.events = async (box, r, n, save) => {
+  box.innerHTML = `<form data-kinds novalidate><div class="form-error notify-err" hidden></div><div class="grid set-one"><div class="panel"><div class="panel-head"><div class="panel-title">Benachrichtigen bei</div></div>
+      <p class="panel-intro">Was über die eingerichteten Kanäle gemeldet wird. Alles andere steht nur unter Ereignisse.</p>
+      <div class="kind-list">${(r.alert_kinds || []).map((k) => `<label class="check"><input type="checkbox" data-kind="${esc(k.key)}" ${(n.kinds || {})[k.key] ? "checked" : ""}><span class="ct"><span>${esc(k.label)}</span>${k.hint ? `<small>${esc(k.hint)}</small>` : ""}</span></label>`).join("")}</div>
+      <div style="margin-top:16px"><button class="btn" type="submit">Speichern</button></div></div></div></form>`;
+  const kf = qs("[data-kinds]", box);
+  kf.onsubmit = (e) => { e.preventDefault(); save(kf, { kinds: Object.fromEntries(qsa("[data-kind]", kf).map((c) => [c.dataset.kind, c.checked])) }); };
+};
+
+NOTIFY_PAGES.reports = async (box, r, n, save) => {
+  box.innerHTML = `<form data-reports novalidate><div class="form-error notify-err" hidden></div><div class="grid set-one"><div class="panel"><div class="panel-head"><div class="panel-title">Berichte</div></div><div class="form-grid">
+      ${field({ name: "digest", label: "Zusammenfassung verschicken", type: "select", value: n.digest || "off", options: [["off", "Nein"], ["daily", "Täglich"], ["weekly", "Wöchentlich (montags)"]], hint: "Stand aller Clients: Sicherheitsupdates, Neustarts, behebbare Lücken, Support-Ende, Fehler – und was installiert wurde." })}
+      ${field({ name: "digest_hour", label: "Uhrzeit", type: "select", value: n.digest_hour ?? 7, options: [...Array(24).keys()].map((h) => [h, `${String(h).padStart(2, "0")}:00 Uhr`]) })}
+      ${field({ name: "report", label: "Monatlichen Patch-Bericht als PDF verschicken", type: "checkbox", value: !!n.report, wide: true, hint: "Am 1. des Monats zur gewählten Uhrzeit: Installationen, aktualisierte Pakete pro Client, Neustarts, offene Punkte des Vormonats – als PDF-Anhang (Mail, Telegram)." })}
+    </div><div class="flex" style="margin-top:16px;flex-wrap:wrap;gap:8px"><button class="btn" type="submit">Speichern</button>
+      <a class="btn gray" href="/api/notify/digest" target="_blank" rel="noopener">${icon("eye")} Bericht ansehen</a><button class="btn gray" type="button" data-dsend>${icon("bell")} Bericht jetzt senden</button><button class="btn gray" type="button" data-report>${icon("download")} Patch-Bericht (PDF)…</button></div></div></div></form>`;
+  const rf = qs("[data-reports]", box);
+  rf.onsubmit = (e) => {
     e.preventDefault();
-    const v = formValues(sf);
-    try { showErrors(sf, null); await PUT("/api/settings/sessions", { idle_minutes: Number(v.idle_minutes), max_hours: Number(v.max_hours) }); toast("Gespeichert. Gilt sofort für alle Anmeldungen."); }
-    catch (err) { showErrors(sf, err); }
+    const v = formValues(rf);
+    save(rf, { digest: v.digest, digest_hour: Number(v.digest_hour) || 0, report: !!v.report });
   };
-  updatePanel(qs("[data-update]", el), () => token === pageToken).catch(toastErr);
-  const pf = qs("[data-pw]", el);
-  pf.onsubmit = async (e) => {
-    e.preventDefault();
-    try { showErrors(pf, null); await POST("/api/account/password", formValues(pf)); pf.reset(); toast("Passwort geändert."); }
-    catch (err) { showErrors(pf, err); }
-  };
+  qs("[data-report]", rf).onclick = () => reportDialog();
+  qs("[data-dsend]", rf).onclick = (e) => run(e.currentTarget, async () => {
+    await POST(`/api/notify/digest?period=${qs('[name="digest"]', rf).value === "weekly" ? "weekly" : "daily"}`);
+  }, "Bericht verschickt (mit den gespeicherten Einstellungen).");
 };
 
 render();

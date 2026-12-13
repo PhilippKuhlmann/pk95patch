@@ -1696,3 +1696,17 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .upd-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 16px 0; }
 .upd-notes { white-space: pre-line; max-width: 80ch; font-size: 14px; }
 [data-update] .callout { margin: 16px 0 0; } [data-update] .section { margin-top: 16px; } [data-update] .section .hint { margin: 0 0 8px; max-width: 80ch; }
+
+/* settings and notifications: tabs below the page head (as in PK95 ProxBackup) */
+.tabbar { display: flex; gap: 2px; margin: 4px 12px 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabbar::-webkit-scrollbar { display: none; }
+.tabbar a { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; font-size: 14px; font-weight: 500; color: var(--muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabbar a .icon { width: 16px; height: 16px; }
+.tabbar a:hover { color: var(--ink); }
+.tabbar a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); }
+.tabbar a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 4px; }
+.tab-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.set-one { grid-template-columns: minmax(0, 880px); }
+.notify-err { margin: 12px 12px 0; }
+.notify-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 12px 12px; }
+@media (max-width: 760px) { .tabbar { margin-left: 0; margin-right: 0; } }
