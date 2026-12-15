@@ -79,7 +79,8 @@ func (c *Core) tick() {
 		if !ok {
 			g = groups[DefaultGroupID]
 		}
-		if c.policy(h, g, st, now) || c.ownWindows(h, g, st, now) {
+		// the public demo keeps its state: nothing is installed while somebody looks at it
+		if !c.Opt.Public && (c.policy(h, g, st, now) || c.ownWindows(h, g, st, now)) {
 			continue
 		}
 		interval := time.Duration(set.ScanInterval) * time.Hour

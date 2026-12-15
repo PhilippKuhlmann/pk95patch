@@ -148,6 +148,15 @@ func (c *Core) combine(q []notify.Message) notify.Message {
 	return c.message(worst, "PK95 Patch", title, strings.Join(lines, "\n"), d)
 }
 
+// Send delivers m over the channels of ns. Every notification goes this way: the public demo
+// sends none.
+func (c *Core) Send(ctx context.Context, ns notify.Settings, m notify.Message) error {
+	if c.Opt.Public {
+		return nil
+	}
+	return notify.Send(ctx, ns, m)
+}
+
 // deliver sends m in the background. The first failure becomes an event (not notified, it
 // would fail too); further ones are only logged until a delivery succeeds again.
 func (c *Core) deliver(ns notify.Settings, m notify.Message) {
@@ -156,7 +165,7 @@ func (c *Core) deliver(ns notify.Settings, m notify.Message) {
 		defer c.alerts.wg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 		defer cancel()
-		err := notify.Send(ctx, ns, m)
+		err := c.Send(ctx, ns, m)
 		if err == nil {
 			c.alerts.failed.Store(false)
 			return
@@ -302,7 +311,7 @@ func (c *Core) TestNotify(ctx context.Context, s notify.Settings) error {
 	if !channelsOn(s) {
 		return errors.New("Kein Benachrichtigungsweg eingeschaltet.")
 	}
-	return notify.Send(ctx, s, c.message("info", "PK95 Patch", "Testnachricht",
+	return c.Send(ctx, s, c.message("info", "PK95 Patch", "Testnachricht",
 		"Diese Testnachricht bestätigt, dass die Benachrichtigungen von PK95 Patch ankommen.", nil))
 }
 

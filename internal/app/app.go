@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,10 +38,29 @@ type Config struct {
 	Demo         bool
 	NoTLS        bool
 	Registries   []string
+	// TrustedProxies: the senders whose X-Forwarded-* headers count (empty: private addresses).
+	TrustedProxies []netip.Prefix
+	// PublicDemo (PK95_DEMO): the demo for everybody, see publicDemo.
+	PublicDemo bool
+}
+
+// publicDemo is the configuration of the public demo: plain HTTP behind a proxy, sample names, and
+// fresh data in dir. The settings of a real installation do not count.
+func publicDemo(cfg Config, dir string) Config {
+	return Config{Version: cfg.Version, Listen: cfg.Listen, AgentDir: cfg.AgentDir, TrustedProxies: cfg.TrustedProxies,
+		DataDir: dir, PublicURL: "https://patch.muster.example", Instance: "Muster GmbH", Demo: true, NoTLS: true, PublicDemo: true}
 }
 
 // Run starts everything and blocks until ctx is done.
 func Run(ctx context.Context, cfg Config) error {
+	if cfg.PublicDemo {
+		dir, err := os.MkdirTemp("", "pk95patch-demo-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		cfg = publicDemo(cfg, dir)
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err
 	}
@@ -50,11 +70,19 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer st.Close()
 	c, err := core.New(st, core.Options{Version: cfg.Version, DataDir: cfg.DataDir, PublicURL: cfg.PublicURL,
-		Instance: cfg.Instance, Demo: cfg.Demo, Registries: cfg.Registries})
+		Instance: cfg.Instance, Demo: cfg.Demo, Public: cfg.PublicDemo, Registries: cfg.Registries})
 	if err != nil {
 		return err
 	}
-	if cfg.Demo {
+	switch {
+	case cfg.PublicDemo:
+		if err := fake.SetupPublic(ctx, c); err != nil {
+			return fmt.Errorf("demo: %w", err)
+		}
+		if err := api.CreateDemoUser(st); err != nil {
+			return fmt.Errorf("demo: %w", err)
+		}
+	case cfg.Demo:
 		if err := fake.Setup(c); err != nil {
 			return fmt.Errorf("demo: %w", err)
 		}
@@ -62,7 +90,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := ensureSetupCode(st, cfg.DataDir); err != nil {
 		return err
 	}
-	opt := api.Options{Secure: !cfg.NoTLS}
+	opt := api.Options{Secure: !cfg.NoTLS, TrustedProxies: cfg.TrustedProxies}
 	var tlsCfg *tls.Config
 	if !cfg.NoTLS {
 		cert, err := loadOrCreateCert(cfg.DataDir, publicHost(cfg.PublicURL))

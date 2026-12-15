@@ -1710,3 +1710,12 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .notify-err { margin: 12px 12px 0; }
 .notify-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 12px 12px; }
 @media (max-width: 760px) { .tabbar { margin-left: 0; margin-right: 0; } }
+
+/* ---- public demo (PK95_DEMO): note on the login page and above every page ---- */
+.demo-note { display: flex; align-items: center; gap: 8px; margin: 12px 12px 0; padding: 8px 12px; border: 1px solid var(--c200); border-radius: 8px; background: var(--c50); color: var(--c800); font-size: 14px; }
+.demo-note svg { flex: none; width: 16px; height: 16px; }
+.demo-note span { min-width: 0; overflow-wrap: anywhere; }
+.sheet-body .demo-note { margin: 0 0 20px; }
+:root[data-theme="dark"] .demo-note { border-color: var(--c800); background: rgba(27, 65, 118, 0.2); color: var(--c200); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .demo-note { border-color: var(--c800); background: rgba(27, 65, 118, 0.2); color: var(--c200); } }
+.toasts[popover] { top: auto; left: auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; }

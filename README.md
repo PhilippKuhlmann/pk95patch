@@ -186,7 +186,9 @@ Fast alles steht in der Oberfläche. Diese Umgebungsvariablen gelten beim Start:
 | `PK95PATCH_REGISTRIES` | | eigene Container-Registries im internen Netz, z. B. `registry.firma.lan:5000` (Komma-getrennt, HTTPS). Sonst fragt der Server nur öffentliche Adressen ab |
 | `PK95PATCH_DATA_DIR` | `/data` | Datenverzeichnis |
 | `PK95PATCH_AGENT_DIR` | `/opt/pk95patch/agents` | Ordner der Agent-Programme |
-| `PK95PATCH_DEMO` | | `1`: Demo mit erfundenen Clients |
+| `PK95_TRUSTED_PROXIES` | | Reverse-Proxys, deren `X-Forwarded-For` als Adresse des Besuchers gilt (Sperre nach Fehlversuchen), z. B. `192.0.2.10`; IPs oder CIDRs mit Komma. Leer: jeder Absender im privaten Netz gilt als Proxy, solange PK95 Patch selbst HTTP spricht |
+| `PK95_DEMO` | | `1`: öffentliche [Demo](#demo), nur zum Ansehen. Die übrigen Einstellungen und das Datenverzeichnis bleiben dabei unbenutzt |
+| `PK95PATCH_DEMO` | | `1`: Demo für die Entwicklung, mit erfundenen Clients und ohne Sperre |
 | `TZ` | | Zeitzone der Wartungsfenster |
 
 ## Sicherheit und Datenschutz
@@ -201,6 +203,25 @@ Fast alles steht in der Oberfläche. Diese Umgebungsvariablen gelten beim Start:
 - Nach außen gehen Paketname, Version und Distribution (OSV.dev, endoflife.date), die Namen der Container-Images (an ihre
   Registry) und die Versionsnummer von PK95 Patch (GitHub). Das lässt sich unter *Einstellungen* abschalten.
   Benachrichtigungen gehen an die Dienste, die du einträgst.
+
+## Demo
+
+Zum Ausprobieren mit erfundenen Clients der Muster GmbH:
+
+```bash
+docker run --rm -p 8445:8445 -e PK95_DEMO=1 ghcr.io/philippkuhlmann/pk95patch:latest
+```
+
+Danach <http://localhost:8445> öffnen und als `demo` mit dem Passwort `pk95-demo-2026` anmelden.
+
+- Alles lässt sich ansehen, auch der Patch-Bericht als PDF. Speichern, Ändern, Prüfungen und Installationen sind gesperrt,
+  ebenso die Schnittstelle der Agents.
+- Es gehen keine Verbindungen nach außen. Sicherheitslücken und Support-Enden stammen aus einer mitgelieferten Momentaufnahme
+  von [OSV.dev](https://osv.dev) und [endoflife.date](https://endoflife.date).
+- Die Daten entstehen bei jedem Start neu in einem temporären Ordner und verschwinden beim Beenden.
+
+Die Demo spricht HTTP. Für einen öffentlichen Server gehört ein Reverse-Proxy mit HTTPS davor, dessen Adresse in
+`PK95_TRUSTED_PROXIES` steht. Sonst teilen sich womöglich alle Besucher die Sperre nach Fehlversuchen.
 
 ## Entwicklung
 

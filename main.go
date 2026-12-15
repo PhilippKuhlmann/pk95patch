@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"pk95patch/internal/api"
 	"pk95patch/internal/app"
 	"pk95patch/internal/selfupdate"
 )
@@ -38,6 +39,11 @@ func main() {
 		Demo:         envFlag("PK95PATCH_DEMO"),
 		NoTLS:        envFlag("PK95PATCH_NO_TLS"),
 		Registries:   strings.Split(os.Getenv("PK95PATCH_REGISTRIES"), ","),
+		PublicDemo:   envFlag("PK95_DEMO"),
+	}
+	var err error
+	if cfg.TrustedProxies, err = api.ParseProxies(os.Getenv("PK95_TRUSTED_PROXIES")); err != nil {
+		log.Fatalf("PK95_TRUSTED_PROXIES: %v", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

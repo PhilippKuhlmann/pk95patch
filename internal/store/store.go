@@ -577,6 +577,24 @@ func (s *Store) AddJob(j model.Job) (model.Job, error) {
 	return j, err
 }
 
+// ImportJob inserts a job that has already ended, with all its times (the sample past of the
+// public demo).
+func (s *Store) ImportJob(j model.Job) (model.Job, error) {
+	p, _ := json.Marshal(j.Params)
+	ch := ""
+	if len(j.Changes) > 0 {
+		b, _ := json.Marshal(j.Changes)
+		ch = string(b)
+	}
+	res, err := s.db.Exec("INSERT INTO jobs (host_id, host, kind, params, trigger, state, created, started, ended, exit, summary, output, changes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		j.HostID, j.HostName, j.Kind, string(p), j.Trigger, j.State, j.Created, j.Started, j.Ended, j.Exit, j.Summary, j.Output, ch)
+	if err != nil {
+		return j, err
+	}
+	j.ID, err = res.LastInsertId()
+	return j, err
+}
+
 // Job loads one job with its output.
 func (s *Store) Job(id int64) (model.Job, error) {
 	j, err := scanJob(s.db.QueryRow("SELECT "+jobCols+", output, changes FROM jobs WHERE id = ?", id), true)
