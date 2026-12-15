@@ -199,7 +199,11 @@ async function api(method, path, body) {
   if (res.status === 401 && !path.startsWith("/api/login") && !path.startsWith("/api/setup") && !path.startsWith("/api/account")) {
     if (state.user) sessionEnded(); throw new Error(data.error || "Bitte anmelden.");
   }
-  if (!res.ok) throw Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
+  if (!res.ok) {
+    const err = Object.assign(new Error(data.error || `Fehler ${res.status}`), { fields: data.fields || null, status: res.status });
+    if (state.locked && res.status === 403) { err.told = true; toastLocked(err.message); } // public demo: the same answer everywhere
+    throw err;
+  }
   return data;
 }
 const GET = (p) => api("GET", p);
@@ -270,7 +274,7 @@ function toast(text, kind = "ok") {
   box.appendChild(el);
   if (kind !== "error") setTimeout(() => el.remove(), 4000);
 }
-const toastErr = (e) => toast(e.message || String(e), "error");
+const toastErr = (e) => e.told || toast(e.message || String(e), "error");
 
 // ---------- dialogs ----------
 function openDialog(html, cls = "") {
@@ -345,7 +349,7 @@ function showErrors(root, err) {
   qsa("[aria-invalid]", root).forEach((e) => e.removeAttribute("aria-invalid"));
   const box = qs(".form-error", root);
   if (box) { box.hidden = true; box.textContent = ""; }
-  if (!err) return;
+  if (!err || err.told) return;
   let shown = false;
   if (err.fields) {
     for (const [k, msg] of Object.entries(err.fields)) {
@@ -501,7 +505,7 @@ const VIRT = { lxc: "LXC-Container", docker: "Docker-Container", podman: "Podman
 const virtLabel = (x) => (x.container ? VIRT[x.container] || `Container (${x.container})` : x.vm ? VIRT[x.vm] || `VM (${x.vm})` : "");
 
 // ---------- state, router ----------
-const state = { user: null, setup: false, version: "", instance: "", demo: false, ov: null, ovAt: 0 };
+const state = { user: null, setup: false, version: "", instance: "", demo: false, locked: null, ov: null, ovAt: 0 };
 let pageTimer = null;
 let pageToken = 0;
 
@@ -559,7 +563,7 @@ function shell() {
         <button class="bar-btn desk-only" type="button" data-collapse aria-label="Menü ein- oder ausklappen" title="Menü ein- oder ausklappen">${icon("menu")}</button>
         <a href="/" data-go class="brand"><img src="/logo.svg" alt=""><span>PK95 Patch</span></a>
         <span class="tag inst-tag" data-inst ${state.instance ? "" : "hidden"}>${esc(state.instance)}</span>
-        ${state.demo ? '<span class="tag" title="Simulierte Clients (PK95PATCH_DEMO=1)">Demo</span>' : ""}
+        ${state.demo ? '<span class="tag" title="${state.locked ? "Beispieldaten" : "Simulierte Clients (PK95PATCH_DEMO=1)"}">Demo</span>' : ""}
       </div>
       <div class="right">
         <a class="bar-btn alert-ind" href="/jobs?state=active" data-go data-job-ind title="Laufende Aufträge" aria-label="Laufende Aufträge" hidden>${icon("sync")}<span class="alert-count"></span></a>
@@ -577,7 +581,7 @@ function shell() {
       </ul>
       <a href="/settings" data-go class="side-foot" style="text-decoration:none">PK95 Patch v${esc(state.version)}</a>
     </aside>
-    <main><div class="wrap" id="page"></div></main>`;
+    <main>${state.locked ? `<div class="demo-note" role="note">${icon("info")}<span><b>Demo</b>: Alle Daten sind Beispieldaten, nichts davon ist echt. Du kannst alles ansehen, Speichern und Ändern ist gesperrt.</span></div>` : ""}<div class="wrap" id="page"></div></main>`;
   qs("[data-menu]").onclick = () => document.body.classList.toggle("menu-open");
   qs("[data-scrim]").onclick = () => document.body.classList.remove("menu-open");
   qs("[data-collapse]").onclick = () => {
@@ -629,6 +633,20 @@ function drawInd() {
   }
 }
 
+// toastLocked: the answer of the public demo to everything that would change something. It stands
+// once, above an open dialog too (top layer), and goes by itself.
+function toastLocked(text) {
+  qsa("#toasts [data-locked]").forEach((t) => t.remove());
+  toast(text, "error");
+  const box = qs("#toasts"), el = box.lastElementChild;
+  el.dataset.locked = "";
+  setTimeout(() => el.remove(), 5000);
+  if (!box.showPopover) return;
+  box.popover = "manual";
+  if (box.matches(":popover-open")) box.hidePopover();
+  box.showPopover();
+}
+
 function pageHead(title, sub = "", actions = "", back = null) {
   return `<div class="page-head"><div style="min-width:0">${back ? `<a class="back" href="${back[0]}" data-go>${icon("back")}${esc(back[1])}</a>` : ""}<h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ""}</div>${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
 }
@@ -659,7 +677,7 @@ async function render() {
   if (!state.user) {
     try {
       const s = await GET("/api/session");
-      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null; state.demo = !!s.demo; state.passkeys = !!s.passkeys;
+      state.setup = s.setup; state.version = s.version || ""; state.user = s.user || null; state.demo = !!s.demo; state.locked = s.public_demo || null; state.passkeys = !!s.passkeys;
       setInstance(s.instance);
     } catch (e) {
       app.innerHTML = `<div class="sheet-page"><div class="sheet"><div class="sheet-body">${esc(e.message)}</div></div></div>`;
@@ -740,6 +758,10 @@ function deviceName() {
 }
 // passkeyPanel fills the panel on the settings page.
 async function passkeyPanel(box) {
+  if (state.locked) { // public demo: one account for everybody
+    box.innerHTML = `<div class="panel-head"><div class="panel-title">Passkeys</div></div>${callout("", "In der Demo nicht möglich", "Sonst meldest du dich hier mit Fingerabdruck, Gesicht oder Geräte-PIN an statt mit dem Passwort.")}`;
+    return;
+  }
   const { passkeys: list } = await GET("/api/account/passkeys");
   const block = passkeyBlock();
   box.innerHTML = `<div class="panel-head"><div class="panel-title">Passkeys</div>${block ? "" : `<button class="btn gray sm" type="button" data-pk-add>${icon("plus")} Passkey hinzufügen</button>`}</div>
@@ -763,7 +785,7 @@ async function passkeyPanel(box) {
 
 function loginPage() {
   const pk = state.passkeys && !passkeyBlock();
-  app.innerHTML = sheet("Anmeldung", `${state.expired ? `<div style="margin-bottom:16px">${callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Bitte neu anmelden.")}</div>` : ""}${pk ? `<div class="pk-login"><div class="form-error" hidden></div><button class="btn block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button><div class="pk-or"><span>oder mit Passwort</span></div></div>` : ""}<form novalidate>
+  app.innerHTML = sheet("Anmeldung", `${state.expired ? `<div style="margin-bottom:16px">${callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Bitte neu anmelden.")}</div>` : ""}${pk ? `<div class="pk-login"><div class="form-error" hidden></div><button class="btn block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button><div class="pk-or"><span>oder mit Passwort</span></div></div>` : ""}${state.locked ? `<p class="demo-note" data-demo-login>${icon("info")}<span>Demo-Modus: Benutzer <b>${esc(state.locked.user)}</b>, Passwort <b>${esc(state.locked.password)}</b></span></p>` : ""}<form novalidate>
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
@@ -1422,7 +1444,7 @@ function hostDialog(h, groups, publicKey, done) {
   fields.push({ name: "notes", label: "Notizen", type: "textarea", value: h.notes || "", wide: true });
   if (!isNew) fields.push({ name: "disabled", type: "checkbox", label: "Deaktiviert", value: !!h.disabled, hint: "Keine Prüfungen und keine automatischen Updates." });
   const keyCmd = publicKey ? `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` : "";
-  const extra = `<datalist id="dl-site"></datalist>` + (ssh ? `<div class="ssh-help"><p class="small muted" style="margin:16px 0 6px">Öffentlichen Schlüssel von PK95 Patch auf dem Client hinterlegen (als der Benutzer oben):</p>${codeBlock(keyCmd)}
+  const extra = `<datalist id="dl-site"></datalist>` + (ssh ? `<div class="ssh-help"><p class="small muted" style="margin:16px 0 6px">Öffentlichen Schlüssel von PK95 Patch auf dem Client hinterlegen (als der Benutzer oben):</p>${keyCmd ? codeBlock(keyCmd) : `<p class="small">In der Demo nicht sichtbar.</p>`}
     <div class="ssh-test" data-test hidden></div></div>` : "");
   const d = formDialog({
     title: isNew ? "Client per SSH hinzufügen" : `${h.name} bearbeiten`, ic: isNew ? "plus" : "pencil",
@@ -2716,17 +2738,17 @@ PAGES["/agents"] = async (el, token) => {
           <ol class="steps"><li><span>Befehl als <b>root</b> auf dem Client ausführen (Debian, Ubuntu, Proxmox, Rocky, Alma, RHEL, Fedora – mit systemd).</span></li>
           <li><span>Das Skript lädt den Agent von hier, prüft die SHA-256-Prüfsumme, meldet ihn an und richtet den Dienst <code>pk95patch-agent</code> ein.</span></li>
           <li><span>Der Client erscheint sofort in der Liste, die erste Prüfung läuft. Der Agent führt nur seine eingebauten Skripte aus – nie fremden Code vom Server.</span></li></ol>
-          <div style="margin-top:16px">${r.command ? codeBlock(r.command) : r.insecure_url ? callout("yellow", "HTTPS-Adresse fehlt", `Agents verbinden sich nur über HTTPS. Unter <a href="/settings" data-go>Einstellungen</a> die https://-Adresse dieses Servers eintragen.`) : callout("yellow", "Agent-Dateien fehlen", "Im Docker-Image liegen sie unter /opt/pk95patch/agents. Ohne Image: <code>make agents</code>.")}</div>
+          <div style="margin-top:16px">${state.locked ? callout("", "In der Demo nicht möglich", "Hier steht sonst der fertige Befehl mit Serveradresse und Anmeldeschlüssel zum Kopieren.") : r.command ? codeBlock(r.command) : r.insecure_url ? callout("yellow", "HTTPS-Adresse fehlt", `Agents verbinden sich nur über HTTPS. Unter <a href="/settings" data-go>Einstellungen</a> die https://-Adresse dieses Servers eintragen.`) : callout("yellow", "Agent-Dateien fehlen", "Im Docker-Image liegen sie unter /opt/pk95patch/agents. Ohne Image: <code>make agents</code>.")}</div>
           ${r.command_windows ? `<p class="small" style="margin:18px 0 6px"><b>Windows-PCs und -Server</b> (Windows 10/11, Server 2016 und neuer): in einer <b>PowerShell als Administrator</b> ausführen. Der Agent läuft danach als Dienst; Windows Update lädt nur noch herunter, installiert wird über PK95 Patch.</p>${codeBlock(r.command_windows)}` : ""}</div>
         <div class="panel"><div class="panel-head"><div class="panel-title">Per SSH</div>${pill("ohne Installation", "")}</div>
           <p class="panel-intro">Öffentlichen Schlüssel von PK95 Patch beim Benutzer root (oder einem Benutzer mit sudo ohne Passwort) hinterlegen, dann unter <a href="/hosts" data-go>Clients</a> „Per SSH hinzufügen“.</p>
-          ${codeBlock(keyCmd)}<p class="muted small" style="margin:8px 0 0">Fingerabdruck des Schlüssels: <span class="mono">${esc(r.key_fingerprint)}</span>. Den Host-Schlüssel jedes Clients merkt sich PK95 Patch beim ersten Kontakt.</p>
+          ${state.locked ? callout("", "In der Demo nicht möglich", "Hier steht sonst der Befehl, der den öffentlichen Schlüssel auf dem Client hinterlegt.") : `${codeBlock(keyCmd)}<p class="muted small" style="margin:8px 0 0">Fingerabdruck des Schlüssels: <span class="mono">${esc(r.key_fingerprint)}</span>. Den Host-Schlüssel jedes Clients merkt sich PK95 Patch beim ersten Kontakt.</p>`}
           <div style="margin-top:12px"><button class="btn gray sm" type="button" data-add>${icon("plus")} Client per SSH hinzufügen</button></div></div>
       </div>
       <div class="grid">
         <div class="panel"><div class="panel-head"><div class="panel-title">Anmeldung</div><div class="actions"><button class="btn gray sm" type="button" data-rotate>${icon("key")} Neu erzeugen</button></div></div>
           <table class="kv">
-            <tr><td>Anmeldeschlüssel</td><td><div class="code"><pre>${esc(r.enroll_key || "—")}</pre><button class="ib" type="button" title="Kopieren" aria-label="Anmeldeschlüssel kopieren" data-copy="${esc(r.enroll_key || "")}">${icon("copy")}</button></div><div class="t-sub">Nur für die Installation. Jeder Agent bekommt danach eigene Zugangsdaten.</div></td></tr>
+            <tr><td>Anmeldeschlüssel</td><td>${state.locked ? "in der Demo nicht sichtbar" : `<div class="code"><pre>${esc(r.enroll_key || "—")}</pre><button class="ib" type="button" title="Kopieren" aria-label="Anmeldeschlüssel kopieren" data-copy="${esc(r.enroll_key || "")}">${icon("copy")}</button></div>`}<div class="t-sub">Nur für die Installation. Jeder Agent bekommt danach eigene Zugangsdaten.</div></td></tr>
             <tr><td>Server-Adresse</td><td class="mono">${esc(r.server_url || "—")}<div class="t-sub" style="font-family:var(--font)">So erreichen die Agents diesen Server. Ändern unter <a href="/settings" data-go>Einstellungen</a>.</div></td></tr>
             <tr><td>Fingerabdruck</td><td><span class="mono small">${esc(r.fingerprint || "—")}</span><div class="t-sub">Der Agent prüft das Zertifikat dieses Servers anhand des Fingerabdrucks.</div></td></tr>
             <tr><td>Version</td><td>${esc(r.version || "—")}</td></tr>
@@ -2737,7 +2759,7 @@ PAGES["/agents"] = async (el, token) => {
           ${bins.map((b) => `<tr class="${b.available ? "" : "off"}"><td data-l="System"><b>Linux</b><div class="t-sub">${esc(ARCH_LABELS[b.arch] || b.arch)}</div></td>
             <td data-l="Datei" class="mono small">${esc(b.file)}</td><td data-l="Größe" class="num small">${b.available ? esc(fmtBytes(b.size)) : "—"}</td>
             <td data-l="SHA-256">${b.sha256 ? `<span class="mono small" title="${esc(b.sha256)}">${esc(b.sha256.slice(0, 12))}…</span>` : '<span class="muted">—</span>'}</td>
-            <td class="act">${b.available ? `<a class="btn gray sm" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download>${icon("download")} Laden</a>` : pill("fehlt", "rose")}</td></tr>`).join("")}</tbody></table></div>
+            <td class="act">${state.locked ? "" : b.available ? `<a class="btn gray sm" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download>${icon("download")} Laden</a>` : pill("fehlt", "rose")}</td></tr>`).join("")}</tbody></table></div>
           <p class="muted small" style="padding:12px 16px 16px;margin:0">Manuell: <code>pk95patch-agent install --server URL --key SCHLÜSSEL --fingerprint SHA256</code> · Entfernen: <code>pk95patch-agent uninstall</code> · Lokal testen: <code>pk95patch-agent scan</code></p></div>
         <div class="panel"><div class="panel-head"><div class="panel-title">Eigene Skripte vor und nach Updates</div></div>
           <p class="panel-intro" style="padding:0 16px">Skripte, die du auf dem Client ablegst, laufen bei jeder Installation (auch per Richtlinie und im Patchplan) – z. B. um eine Anwendung in den Wartungsmodus zu setzen. PK95 Patch schickt selbst nie Befehle; es führt nur aus, was auf dem Client liegt.</p>
@@ -2937,7 +2959,7 @@ SET_PAGES.system = async (box, r) => {
       <tr><td>Datenverzeichnis</td><td class="mono small">${esc(sys.data_dir)}</td></tr>
       <tr><td>Zeitzone</td><td>${esc(sys.time_zone)} <span class="muted small">– Wartungsfenster gelten in dieser Zeit (Umgebungsvariable TZ)</span></td></tr>
       <tr><td>HTTPS</td><td>${sys.tls ? `aktiv<div class="t-sub mono">${esc(sys.fingerprint)}</div>` : "aus (hinter Reverse-Proxy)"}</td></tr>
-      <tr><td>SSH-Schlüssel</td><td><span class="mono small">${esc(r.key_fingerprint)}</span><div class="t-sub">Datei ssh_ed25519 im Datenverzeichnis</div></td></tr>
+      <tr><td>SSH-Schlüssel</td><td><span class="mono small">${esc(r.key_fingerprint || "in der Demo nicht sichtbar")}</span><div class="t-sub">Datei ssh_ed25519 im Datenverzeichnis</div></td></tr>
     </table></div></div>`;
 };
 

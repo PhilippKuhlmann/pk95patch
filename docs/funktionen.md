@@ -165,3 +165,9 @@ Zurück zur [README](../README.md).
   geöffnet wird.
 - **Paketsuche** über alle Clients (z. B. `xz-utils`, `log4j`), **Aufträge** mit Protokoll und geänderten Paketen,
   **Ereignisse**.
+- **Öffentliche Demo** (`PK95_DEMO=1`): erfundene Clients mit gefülltem Verlauf, nur zum Ansehen. Die Zugangsdaten stehen auf
+  der Anmeldeseite, ein Hinweis auf jeder Seite. Jede ändernde Anfrage, die Agent-Schnittstelle und Geheimnisse (Anmeldeschlüssel,
+  SSH-Schlüssel, Passkeys) sind gesperrt („In der Demo nicht möglich.“). Keine Verbindung nach außen, Richtlinien installieren
+  nichts, und die Sperre nach Fehlversuchen gilt nur je Adresse, nicht für das gemeinsame Konto.
+- **Hinter einem Reverse-Proxy**: `PK95_TRUSTED_PROXIES` nennt die Proxys, deren `X-Forwarded-For` zählt. Es gilt der erste
+  Eintrag von rechts, der kein Proxy ist; fehlt der Kopf oder ist er ungültig, zählt der direkte Absender.

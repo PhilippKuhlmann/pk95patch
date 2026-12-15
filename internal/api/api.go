@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,9 @@ type Options struct {
 	Fingerprint string // SHA-256 of the server certificate as AA:BB:… ("" without TLS)
 	PubKeyPin   string // base64 SHA-256 of the certificate's public key
 	Pinned      bool   // self-signed: the agent command pins it
+	// TrustedProxies (PK95_TRUSTED_PROXIES): only these senders may say who the client is. Empty:
+	// any private or loopback sender, its last entry (proxy.go).
+	TrustedProxies []netip.Prefix
 }
 
 // Server is the HTTP handler.
@@ -78,6 +82,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Referrer-Policy", "same-origin")
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		h.Set("Content-Security-Policy", csp)
+	}
+	if s.C.Opt.Public && !s.openInDemo(r) {
+		writeErr(w, http.StatusForbidden, demoLocked)
+		return
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -255,9 +263,13 @@ func remoteIP(r *http.Request) string {
 	return h
 }
 
-// fromProxy: loopback or private peer, i.e. possibly a reverse proxy (only then are
-// X-Forwarded-* headers trusted).
-func fromProxy(r *http.Request) bool {
+// fromProxy: the sender may be a reverse proxy (only then are X-Forwarded-* headers trusted): one
+// of the configured ones, without any configured a loopback or private address.
+func (s *Server) fromProxy(r *http.Request) bool {
+	if len(s.Opt.TrustedProxies) > 0 {
+		a, ok := parseAddr(remoteIP(r))
+		return ok && s.trustedProxy(a)
+	}
 	p := net.ParseIP(remoteIP(r))
 	return p != nil && (p.IsLoopback() || p.IsPrivate())
 }
@@ -269,8 +281,11 @@ func firstValue(h string) string {
 
 func (s *Server) clientIP(r *http.Request) string {
 	ip := remoteIP(r)
+	if len(s.Opt.TrustedProxies) > 0 {
+		return s.forwardedIP(r, ip)
+	}
 	xff := r.Header.Get("X-Forwarded-For")
-	if s.Opt.Secure || xff == "" || !fromProxy(r) {
+	if s.Opt.Secure || xff == "" || !s.fromProxy(r) {
 		return ip
 	}
 	parts := strings.Split(xff, ",")
@@ -320,6 +335,9 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.C.St.UserCount()
 	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "instance": s.C.InstanceName(), "demo": s.C.Opt.Demo}
 	resp["passkeys"], _ = s.C.St.HasPasskeys() // offer them on the login page
+	if s.C.Opt.Public {
+		resp["public_demo"] = map[string]string{"user": DemoUser, "password": DemoPassword}
+	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		// checked first: a use must not bring a session back that has already ended
 		if ss, err := s.C.St.Session(c.Value, s.C.SessionLimits()); err == nil {
@@ -478,7 +496,7 @@ func acctKey(name string) string {
 const tooMany = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
 
 func (s *Server) secureCookie(r *http.Request) bool {
-	return s.Opt.Secure || (fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
+	return s.Opt.Secure || (s.fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
 }
 
 func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int64) error {
@@ -497,7 +515,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// also per account: behind a proxy the client address may not be trustworthy
-	done := s.attempt(s.clientIP(r), acctKey(req.Username))
+	keys := []string{s.clientIP(r), acctKey(req.Username)}
+	if s.C.Opt.Public {
+		keys = keys[:1] // everybody uses the same account: nobody may lock it for the others
+	}
+	done := s.attempt(keys...)
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return

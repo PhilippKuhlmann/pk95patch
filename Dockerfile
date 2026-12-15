@@ -66,6 +66,9 @@ scheme=https
 case "$(printf '%s' "$PK95PATCH_NO_TLS" | tr -d ' ' | tr 'A-Z' 'a-z')" in
 1 | true | yes | on) scheme=http ;;
 esac
+case "$(printf '%s' "$PK95_DEMO" | tr -d ' ' | tr 'A-Z' 'a-z')" in # the public demo speaks HTTP only
+1 | true | yes | on) scheme=http ;;
+esac
 exec wget -q -T 5 --no-check-certificate -O /dev/null "${scheme}://${host}:${port}/api/session"
 EOF
 
@@ -76,7 +79,9 @@ ENV PK95PATCH_LISTEN=":8445" \
 	PK95PATCH_PUBLIC_URL="" \
 	PK95PATCH_INSTANCE="" \
 	PK95PATCH_DEMO="" \
-	PK95PATCH_NO_TLS=""
+	PK95PATCH_NO_TLS="" \
+	PK95_TRUSTED_PROXIES="" \
+	PK95_DEMO=""
 
 USER 10001:10001
 VOLUME ["/data"]

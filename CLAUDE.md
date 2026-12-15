@@ -8,6 +8,7 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 
 - Run tests: `go test -race ./...`; all static checks: `make check` (vet incl. GOOS=linux, gofmt, `node --check`, `sh -n`).
 - Demo UI: `.claude/launch.json` → `demo` (port 18098, simulated hosts in `internal/fake`); login in `data/demo/test-login`.
+- Public demo: `.claude/launch.json` → `public-demo` (port 18644), see "Public demo" below.
 - Agent cross-build: `make agents` → `dist/agents/` (linux amd64/arm64, CGO-free).
 - Code is English (identifiers, comments, routes, JSON keys, logs); only user-facing texts are German.
 - One installation = one customer (it runs at the customer; data may later go to a central PK95 Core). Never add a
@@ -187,4 +188,11 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   `last_seen`). Only requests the person caused count as use (`userActive`: not GET, or header `X-PK95-Active` that `api()`
   sets within a minute of a click/key/scroll) – page polling never does. Check the session before `TouchSession`, never the
   other way round (an ended session must not come back). The page asks two minutes before the end (`checkSession`).
+- Public demo (`PK95_DEMO=1`, `core.Options.Public`; not `PK95PATCH_DEMO`, the unlocked one for development): `app.publicDemo`
+  builds its own config and a temporary data directory. `api/demo.go` is the only lock, in front of the mux and closed by
+  default: a new route answers 403 until its pattern is in `demoOpen` – only reads that show nothing about the installation
+  belong there. Nothing goes out: messages through `core.Send`, lookups from `fake/samples/lookups.json.gz` (`offline.go`;
+  after changing simulated packages run `samples/gen.go`, the test names missing versions). `fake/public.go` fills the history;
+  example names only (`muster.example`, documentation addresses – the repository is public). Policies do not run.
+- Visitor address: `Server.clientIP` / `fromProxy` (`api/proxy.go`, `PK95_TRUSTED_PROXIES`); never read X-Forwarded-* elsewhere.
 - Not yet done: PK95 Core mode (app protocol v1, `/core/*`) multiple users.

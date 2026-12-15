@@ -74,6 +74,9 @@ type simHost struct {
 	hooks                     []string // "phase\tname" of the admin's scripts
 	apps                      []simApp
 	runs, changes             []string // @@pkglog of this run of the demo
+	// the sample past of the public demo (public.go)
+	first map[string]string // package → version it was installed with ("" = came with an update)
+	age   int               // days since the installation (0 = 64)
 }
 
 // simApp is a web application of a simulated host (WordPress, Nextcloud, Nextcloud AIO).
@@ -147,7 +150,7 @@ func (r *Runner) Digest(_ context.Context, image string) (string, error) {
 	switch {
 	case strings.Contains(image, "@"):
 		return "", registry.ErrPinned
-	case strings.HasPrefix(image, "registry.example.de/"):
+	case strings.HasPrefix(image, "registry."): // a registry of the company itself
 		return "", registry.ErrAuth
 	}
 	if d, ok := r.registry[image]; ok {
@@ -335,7 +338,20 @@ func NewRunner() *Runner {
 
 // Setup creates the demo groups and hosts (first start only) and installs the runner.
 func Setup(c *core.Core) error {
-	r := NewRunner()
+	added, err := install(c, NewRunner())
+	if err != nil {
+		return err
+	}
+	for _, h := range added {
+		if _, err := c.Enqueue(h.ID, model.JobScan, model.JobParams{}, "Demo"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// install creates what is missing and returns the new hosts.
+func install(c *core.Core, r *Runner) (added []model.Host, err error) {
 	c.Demo = r
 	c.Registry = r // no registry requests from the demo
 	groups := []model.Group{
@@ -367,7 +383,7 @@ func Setup(c *core.Core) error {
 		}
 		saved, errs, err := c.SaveGroup(g)
 		if err != nil || len(errs) > 0 {
-			return fmt.Errorf("group %s: %v %v", g.Name, err, errs)
+			return nil, fmt.Errorf("group %s: %v %v", g.Name, err, errs)
 		}
 		gid[g.Name] = saved.ID
 	}
@@ -377,14 +393,12 @@ func Setup(c *core.Core) error {
 		}
 		saved, errs, err := c.SaveHost(model.Host{Name: h.name, Transport: model.TransportDemo, GroupID: gid[h.group], Site: demoSite(h.name)})
 		if err != nil || len(errs) > 0 {
-			return fmt.Errorf("host %s: %v %v", h.name, err, errs)
+			return nil, fmt.Errorf("host %s: %v %v", h.name, err, errs)
 		}
 		r.alias(saved.ID, h.id)
-		if _, err := c.Enqueue(saved.ID, model.JobScan, model.JobParams{}, "Demo"); err != nil {
-			return err
-		}
+		added = append(added, saved)
 	}
-	return nil
+	return added, nil
 }
 
 // alias maps the stored host id to a simulated host.
@@ -941,7 +955,16 @@ func (h *simHost) withLog(out string, since int64) string {
 			return time.Date(d.Year(), d.Month(), d.Day(), hour, min, sec, 0, d.Location()).Unix()
 		}
 		first := at(64, 9, 12, 5)
+		if h.age > 0 {
+			first = at(h.age, 9, 12, 5)
+		}
 		for i, p := range h.installed {
+			if v, ok := h.first[p.name]; ok {
+				if v == "" {
+					continue
+				}
+				p.version = v
+			}
 			switch h.pm {
 			case "apt":
 				lines = append(lines, fmt.Sprintf("chg\t%d\tinstall\t%s\t%s\t-\t%s", first+int64(i/4), p.name, p.arch, p.version))

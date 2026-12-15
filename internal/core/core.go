@@ -46,6 +46,9 @@ type Options struct {
 	PublicURL string // env, wins over the setting
 	Instance  string // env, wins over the setting
 	Demo      bool
+	// Public (PK95_DEMO, implies Demo): a demo anybody can open. Reading only (the API locks the
+	// rest), nothing leaves the server, policies install nothing.
+	Public bool
 	// Registries: internal container registries the server may ask (env)
 	Registries []string
 }
@@ -279,7 +282,7 @@ func (c *Core) PublicURL() string {
 
 // Event writes to the event log.
 func (c *Core) Event(severity, source, title, body string) {
-	if _, err := c.St.AddEvent(store.Event{Severity: severity, Source: source, Title: title, Body: body}); err != nil {
+	if _, err := c.St.AddEvent(store.Event{TS: c.now().Unix(), Severity: severity, Source: source, Title: title, Body: body}); err != nil {
 		log.Printf("event: %v", err)
 	}
 }

@@ -40,7 +40,7 @@ func (s *Server) getHost(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"detail": d, "groups": s.C.Groups(), "public_key": s.C.Keys.Public})
+	writeJSON(w, http.StatusOK, map[string]any{"detail": d, "groups": s.C.Groups(), "public_key": s.publicKey()})
 }
 
 func (s *Server) hostPackages(w http.ResponseWriter, r *http.Request) {
@@ -544,12 +544,16 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	set.Notify.Kinds = kinds
 	host, _ := os.Hostname()
+	dataDir := s.C.Opt.DataDir
+	if s.C.Opt.Public { // nothing about the machine the demo runs on
+		host, dataDir = demoHost, "/data"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"settings": set, "env_public_url": s.C.Opt.PublicURL, "env_instance": s.C.Opt.Instance,
 		"alert_kinds": core.AlertKinds, "has": has,
 		"sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices},
-		"public_key": s.C.Keys.Public, "key_fingerprint": sshx.Fingerprint(s.C.Keys.Public),
-		"system": map[string]any{"version": s.C.Opt.Version, "data_dir": s.C.Opt.DataDir, "hostname": host,
+		"public_key": s.publicKey(), "key_fingerprint": sshx.Fingerprint(s.publicKey()),
+		"system": map[string]any{"version": s.C.Opt.Version, "data_dir": dataDir, "hostname": host,
 			"fingerprint": s.Opt.Fingerprint, "tls": s.Opt.Secure, "demo": s.C.Opt.Demo, "time_zone": time.Now().Format("MST -07:00")},
 	})
 }
@@ -574,7 +578,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 // ---- agents ----
 
 // serverURL is the address agents use: the public URL, else derived from the request.
-func serverURL(public string, r *http.Request) string {
+func (s *Server) serverURL(public string, r *http.Request) string {
 	if public = strings.TrimRight(strings.TrimSpace(public), "/"); public != "" {
 		return public
 	}
@@ -582,7 +586,7 @@ func serverURL(public string, r *http.Request) string {
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	proxied := fromProxy(r)
+	proxied := s.fromProxy(r)
 	if p := strings.ToLower(firstValue(r.Header.Get("X-Forwarded-Proto"))); proxied && (p == "http" || p == "https") {
 		scheme = p
 	}
@@ -612,7 +616,7 @@ func validHost(h string) bool {
 }
 
 func (s *Server) distParams(r *http.Request) agentdist.Params {
-	p := agentdist.Params{ServerURL: serverURL(s.C.PublicURL(), r), Version: s.Agents.Version()}
+	p := agentdist.Params{ServerURL: s.serverURL(s.C.PublicURL(), r), Version: s.Agents.Version()}
 	if s.Opt.Pinned {
 		p.Fingerprint, p.PubKeyPin = s.Opt.Fingerprint, s.Opt.PubKeyPin
 	}
@@ -628,6 +632,14 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		if h.Transport == model.TransportAgent {
 			list = append(list, h)
 		}
+	}
+	if s.C.Opt.Public { // no keys, hence no commands either: nobody can connect a client here
+		list = s.C.Rows() // the simulated clients stand for agents
+		for i := range list {
+			list[i].AgentVersion, list[i].LastSeen = s.Agents.Version(), time.Now().Unix()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"server_url": p.ServerURL, "version": s.Agents.Version(), "binaries": bins, "agents": list, "auto_update": true})
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enroll_key": key, "server_url": p.ServerURL, "fingerprint": s.Opt.Fingerprint, "version": s.Agents.Version(),
@@ -940,7 +952,7 @@ func (s *Server) digestSend(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	if err := notify.Send(ctx, n.Settings, s.C.Digest(digestDays(r))); err != nil {
+	if err := s.C.Send(ctx, n.Settings, s.C.Digest(digestDays(r))); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -982,7 +994,7 @@ func (s *Server) reportSend(w http.ResponseWriter, r *http.Request) {
 	ns.MinSeverity = "info" // asked for: whatever the minimum severity is
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
-	if err := notify.Send(ctx, ns, m); err != nil {
+	if err := s.C.Send(ctx, ns, m); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
