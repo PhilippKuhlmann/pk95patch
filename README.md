@@ -248,5 +248,12 @@ nimmt keine Installation mehr Updates an, also gut sichern.
 
 </details>
 
+## Lizenz
+
+PK95 Patch ist freie Software unter der [GNU Affero General Public License, Version 3](LICENSE)
+(AGPL-3.0-only), Copyright © 2026 Philipp Kuhlmann. Du darfst es nutzen, ändern und weitergeben. Gibst du es weiter
+oder bietest du eine geänderte Version über ein Netzwerk an, gehört der Quellcode unter derselben Lizenz dazu.
+Mitgelieferte Bibliotheken, Schriften und Daten behalten ihre eigenen Lizenzen.
+
 Schrift: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) (SIL Open Font License,
 [Text](web/fonts/OFL.txt)). CVSS-v4-Tabellen: FIRST (BSD-Lizenz, siehe `internal/vuln/cvss4.go`).
