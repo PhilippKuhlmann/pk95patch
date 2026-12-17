@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 16 760 596" width="760" height="596">
+<!-- patch: updates pass the shield and the machines switch to the new version, inside the maintenance window. Names and versions are examples. -->
+<style>svg{--bg:#111827;--f:#16294a;--l:#28558f;--m:#3d7fcf;--t:#8ab8ec;--d:#5f94d6;--p:#59b0ff;--hi:#3391f0;--w:#f0a13a} text { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; } .l { stroke: var(--l); stroke-width: 1.7; fill: none; } .m { stroke: var(--m); stroke-width: 2; fill: none; } .w { stroke: var(--w); stroke-width: 1.8; fill: none; } .h { fill: var(--hi); } .s { fill: var(--f); } .o { fill: var(--bg); } .wf { fill: var(--w); } .ph { stroke: var(--p); } .dash { stroke-dasharray: 7 5; } .t { font-size: 15px; font-weight: 500; fill: var(--t); } .d { font-size: 12.5px; fill: var(--d); } .wt { font-size: 12.5px; font-weight: 500; fill: var(--w); } .c { text-anchor: middle; } .e { text-anchor: end; } .p { stroke: var(--p); stroke-width: 3; stroke-linecap: round; fill: none; stroke-dasharray: 3 100; animation: run 6s linear infinite; } .pw { stroke: var(--w); } .k { fill: var(--p); animation: blink 4s ease-in-out infinite; } .on { animation: on 10s ease-in-out infinite; } .grow { transform-box: fill-box; transform-origin: left center; animation: grow 10s ease-in-out infinite; } .ping { transform-box: fill-box; transform-origin: center; animation: ping 4.5s ease-out infinite; } .x1 { animation: x1 9s ease-in-out infinite; } .x2 { animation: x2 9s ease-in-out infinite; opacity: 0; } .alt { animation: alt 10s ease-in-out infinite; opacity: 0; } .neu { animation: neu 10s ease-in-out infinite; } .fill { transform-box: fill-box; transform-origin: left center; animation: fill 10s ease-in-out infinite; } @keyframes run { from { stroke-dashoffset: 103; } to { stroke-dashoffset: 0; } } @keyframes blink { 50% { opacity: .25; } } @keyframes on { 0%, 100% { opacity: .16; } 12%, 80% { opacity: 1; } } @keyframes grow { 0% { transform: scaleX(0); } 25%, 90% { transform: scaleX(1); } 100% { transform: scaleX(0); } } @keyframes ping { from { transform: scale(.35); opacity: .9; } to { transform: scale(1); opacity: 0; } } @keyframes x1 { 0%, 44% { opacity: 1; } 50%, 94% { opacity: 0; } 100% { opacity: 1; } } @keyframes x2 { 0%, 44% { opacity: 0; } 50%, 94% { opacity: 1; } 100% { opacity: 0; } } @keyframes spin { to { transform: rotate(360deg); } } @keyframes slide { to { transform: translateX(-200px); } } @keyframes pull { 0%, 100% { transform: translateX(0); } 30%, 60% { transform: translateX(34px); } } @keyframes ecg { from { stroke-dashoffset: 100; } 60%, 100% { stroke-dashoffset: 0; } } @keyframes sway { 0%, 100% { transform: rotate(-14deg); } 50% { transform: rotate(16deg); } } @keyframes drop { 0% { transform: translateY(-34px); opacity: 0; } 18%, 90% { transform: none; opacity: 1; } 100% { transform: none; opacity: 0; } } @keyframes alt { 0%, 24% { opacity: 1; } 30%, 94% { opacity: 0; } 100% { opacity: 1; } } @keyframes neu { 0%, 24% { opacity: 0; } 30%, 94% { opacity: 1; } 100% { opacity: 0; } } @keyframes fill { 0% { transform: scaleX(0); } 26%, 94% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } } @media (prefers-reduced-motion: reduce) { * { animation: none !important; } .p, .ping { opacity: 0; } }</style>
+<path d="M136 142 H188 V286 H246" class="l"/>
+<path d="M136 142 H188 V286 H246" pathLength="100" class="p" style="animation-duration:3.9s;animation-delay:-0.0s"/>
+<rect x="6" y="110" width="130" height="64" rx="3" class="l s"/>
+<text x="20" y="136" class="t">Debian</text>
+<text x="20" y="156" class="d">apt</text>
+<path d="M136 238 H188 V286 H246" class="l"/>
+<path d="M136 238 H188 V286 H246" pathLength="100" class="p" style="animation-duration:4.6s;animation-delay:-1.3s"/>
+<rect x="6" y="206" width="130" height="64" rx="3" class="l s"/>
+<text x="20" y="232" class="t">Ubuntu</text>
+<text x="20" y="252" class="d">apt</text>
+<path d="M136 334 H188 V286 H246" class="l"/>
+<path d="M136 334 H188 V286 H246" pathLength="100" class="p" style="animation-duration:5.3s;animation-delay:-2.6s"/>
+<rect x="6" y="302" width="130" height="64" rx="3" class="l s"/>
+<text x="20" y="328" class="t">Proxmox</text>
+<text x="20" y="348" class="d">apt</text>
+<path d="M136 430 H188 V286 H246" class="l"/>
+<path d="M136 430 H188 V286 H246" pathLength="100" class="p" style="animation-duration:6.0s;animation-delay:-3.9000000000000004s"/>
+<rect x="6" y="398" width="130" height="64" rx="3" class="l s"/>
+<text x="20" y="424" class="t">Windows</text>
+<text x="20" y="444" class="d">Update</text>
+<path d="M414 286 H474 V98 H520" class="l"/>
+<path d="M414 286 H474 V98 H520" pathLength="100" class="p" style="animation-duration:4.3s;animation-delay:-0.0s"/>
+<rect x="520" y="62" width="234" height="72" rx="4" class="m s"/>
+<text x="536" y="91" class="t">SRV-WEB</text>
+<g class="alt" style="animation-duration:10s;animation-delay:-10.0s">
+<text x="738" y="91" class="wt e">12.7</text></g>
+<g class="neu" style="animation-duration:10s;animation-delay:-10.0s">
+<text x="738" y="91" class="t e" style="fill:var(--p)">12.8</text></g>
+<rect x="536" y="108" width="202" height="10" rx="5" class="l"/>
+<rect x="536" y="108" width="202" height="10" rx="5" class="h fill" style="animation-duration:10s;animation-delay:-10.0s"/>
+<path d="M414 286 H474 V190 H520" class="l"/>
+<path d="M414 286 H474 V190 H520" pathLength="100" class="p" style="animation-duration:4.8999999999999995s;animation-delay:-1.1s"/>
+<rect x="520" y="154" width="234" height="72" rx="4" class="m s"/>
+<text x="536" y="183" class="t">SRV-ERP</text>
+<g class="alt" style="animation-duration:10s;animation-delay:-8.9s">
+<text x="738" y="183" class="wt e">12.7</text></g>
+<g class="neu" style="animation-duration:10s;animation-delay:-8.9s">
+<text x="738" y="183" class="t e" style="fill:var(--p)">12.8</text></g>
+<rect x="536" y="200" width="202" height="10" rx="5" class="l"/>
+<rect x="536" y="200" width="202" height="10" rx="5" class="h fill" style="animation-duration:10s;animation-delay:-8.9s"/>
+<path d="M414 286 H474 V282 H520" class="l"/>
+<path d="M414 286 H474 V282 H520" pathLength="100" class="p" style="animation-duration:5.5s;animation-delay:-2.2s"/>
+<rect x="520" y="246" width="234" height="72" rx="4" class="m s"/>
+<text x="536" y="275" class="t">PVE-01</text>
+<g class="alt" style="animation-duration:10s;animation-delay:-7.8s">
+<text x="738" y="275" class="wt e">9.0</text></g>
+<g class="neu" style="animation-duration:10s;animation-delay:-7.8s">
+<text x="738" y="275" class="t e" style="fill:var(--p)">9.1</text></g>
+<rect x="536" y="292" width="202" height="10" rx="5" class="l"/>
+<rect x="536" y="292" width="202" height="10" rx="5" class="h fill" style="animation-duration:10s;animation-delay:-7.8s"/>
+<path d="M414 286 H474 V374 H520" class="l"/>
+<path d="M414 286 H474 V374 H520" pathLength="100" class="p" style="animation-duration:6.1s;animation-delay:-3.3000000000000003s"/>
+<rect x="520" y="338" width="234" height="72" rx="4" class="m s"/>
+<text x="536" y="367" class="t">NB-07</text>
+<g class="alt" style="animation-duration:10s;animation-delay:-6.699999999999999s">
+<text x="738" y="367" class="wt e">24H2</text></g>
+<g class="neu" style="animation-duration:10s;animation-delay:-6.699999999999999s">
+<text x="738" y="367" class="t e" style="fill:var(--p)">25H2</text></g>
+<rect x="536" y="384" width="202" height="10" rx="5" class="l"/>
+<rect x="536" y="384" width="202" height="10" rx="5" class="h fill" style="animation-duration:10s;animation-delay:-6.699999999999999s"/>
+<path d="M414 286 H474 V466 H520" class="l"/>
+<path d="M414 286 H474 V466 H520" pathLength="100" class="p" style="animation-duration:6.699999999999999s;animation-delay:-4.4s"/>
+<rect x="520" y="430" width="234" height="72" rx="4" class="m s"/>
+<text x="536" y="459" class="t">PC-02</text>
+<g class="alt" style="animation-duration:10s;animation-delay:-5.6s">
+<text x="738" y="459" class="wt e">24H2</text></g>
+<g class="neu" style="animation-duration:10s;animation-delay:-5.6s">
+<text x="738" y="459" class="t e" style="fill:var(--p)">25H2</text></g>
+<rect x="536" y="476" width="202" height="10" rx="5" class="l"/>
+<rect x="536" y="476" width="202" height="10" rx="5" class="h fill" style="animation-duration:10s;animation-delay:-5.6s"/>
+<path d="M330 174 C369.2 205.4 399.4 212.1 426.3 214.3 V291.6 C426.3 347.6 380.4 382.3 330 398.0 C279.6 382.3 233.7 347.6 233.7 291.6 V214.3 C260.6 212.1 290.8 205.4 330 174 Z" class="m s" style="stroke-width:3"/>
+<path d="M330 192 C362.9 218.3 388.3 224.0 410.8 225.8 V290.7 C410.8 337.7 372.3 366.8 330 380.0 C287.7 366.8 249.2 337.7 249.2 290.7 V225.8 C271.7 224.0 297.1 218.3 330 192 Z" class="l"/>
+<path d="M296 282 l24 25 l46 -52" class="m" style="stroke:var(--p);stroke-width:10;stroke-linecap:round;stroke-linejoin:round"/>
+<path d="M330 398 V520" class="l"/>
+<rect x="214" y="520" width="232" height="60" rx="3" class="l s"/>
+<text x="330" y="546" class="t c">Wartungsfenster</text>
+<text x="330" y="566" class="d c">22:00 bis 02:00</text>
+<path d="M330 520 V398" pathLength="100" class="p" style="animation-duration:3.1s;animation-delay:0s"/>
+</svg>

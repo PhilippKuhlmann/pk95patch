@@ -350,12 +350,16 @@ dialog::backdrop { background: rgba(17, 24, 39, 0.6); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sheet-strip, :root:not([data-theme="light"]) .sheet-foot { border-color: #374151; } }
 .sheet form { display: grid; gap: 20px; }
 .sheet-theme { position: absolute; top: 12px; right: 12px; z-index: 3; }
-.net-bg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; color: #9ec2e7; opacity: 0.55; }
-:root[data-theme="dark"] .net-bg { color: #1b4d8e; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .net-bg { color: #1b4d8e; } }
-.net-bg .packet { stroke-dasharray: 3 100; animation: packet 6s linear infinite; }
-@keyframes packet { from { stroke-dashoffset: 103; } to { stroke-dashoffset: 0; } }
-@media (min-width: 1024px) { .sheet-page { grid-template-columns: 26rem 1fr; padding: 64px 48px; } .sheet { margin: 0; } }
+.sheet-plan { display: none; position: relative; width: 100%; height: auto; max-height: 82vh; object-fit: contain; pointer-events: none; }
+@media (min-width: 1024px) {
+  .sheet-page { grid-template-columns: 26rem minmax(0, 1fr); padding: 64px 48px; } .sheet { margin: 0; }
+  .sheet-plan:not(.dark), :root[data-theme="dark"] .sheet-plan.dark { display: block; }
+  :root[data-theme="dark"] .sheet-plan:not(.dark) { display: none; }
+}
+@media (min-width: 1024px) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sheet-plan.dark { display: block; }
+  :root:not([data-theme="light"]) .sheet-plan:not(.dark) { display: none; }
+}
 
 .muted { color: var(--muted); } .ink-2 { color: var(--ink-2); } .small { font-size: 12px; } .nowrap { white-space: nowrap; } .good { color: #16a34a; } .bad { color: #dc2626; }
 .flex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .grow { flex: 1; min-width: 0; } .mt { margin-top: 12px; } .mb { margin-bottom: 12px; }
