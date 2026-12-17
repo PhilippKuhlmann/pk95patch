@@ -33,7 +33,7 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 | `internal/selfupdate`, `cmd/pk95patch-release` | signed releases, root update helper, `pk95patch install` (`bootstrap.go`); signing tool |
 | `deploy/` | `install.sh` (release asset), `e2e.sh` (install, update, rollback with real systemd; CI only, throwaway machine) |
 | `internal/fake` | demo runner (simulated Debian/Ubuntu/Rocky/Proxmox hosts producing real script output) |
-| `web/` | SPA: `app.js`, `style.css` (PK95 Patch additions at the end), `theme.js`, `logo.svg`, `fonts/` |
+| `web/` | SPA: `app.js`, `style.css` (PK95 Patch additions at the end), `theme.js`, `logo.svg`, `fonts/`, `plans/` (login drawing, copied unchanged from PK95Core `ui-kit/dist/plans`) |
 
 ## Rules
 

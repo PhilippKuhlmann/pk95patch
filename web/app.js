@@ -705,16 +705,15 @@ function every(ms, token, fn) {
 }
 
 // ---------- login & setup ----------
-const NET_SVG = `<svg class="net-bg" viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.2">
-  <path d="M470 150h120v90h110M590 240v130h-80M510 370h-60v110M700 240v170h-90"/>
-  <rect x="440" y="130" width="40" height="40" rx="2"/><rect x="690" y="220" width="40" height="40" rx="2"/><rect x="430" y="460" width="40" height="40" rx="2"/><rect x="590" y="390" width="40" height="40" rx="2"/>
-  <path class="packet" stroke-width="3" d="M470 150h120v90h110"/><path class="packet" stroke-width="3" style="animation-delay:-2s" d="M590 240v130h-80M510 370h-60v110"/></svg>`;
+// The drawing beside the card (from the PK95 Core UI kit, dist/plans; not edited here): CSS shows the
+// one that fits the theme, from 1024 px on.
+const PLAN = ["patch", "patch-dark"].map((n) => `<img class="sheet-plan${n === "patch" ? "" : " dark"}" src="/plans/${n}.svg" alt="" loading="lazy" width="760" height="596">`).join("");
 function sheet(title, body, foot) {
-  return `<div class="sheet-page"><div class="sheet-grid"></div>${NET_SVG}
+  return `<div class="sheet-page"><div class="sheet-grid"></div>
     <button class="bar-btn sheet-theme" type="button" data-theme-icon aria-label="Erscheinungsbild wechseln">${icon(isDark() ? "sun" : "moon")}</button>
     <div class="sheet"><div class="sheet-strip"><span>${esc(title)}</span><span>v${esc(state.version)}</span></div>
     <div class="sheet-body"><h1 class="sheet-brand"><img src="/logo.svg" alt=""><span>PK95 Patch</span></h1>${state.instance ? `<p class="muted" style="margin:-20px 0 24px">${esc(state.instance)}</p>` : ""}${body}</div>
-    ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div></div>`;
+    ${foot ? `<div class="sheet-foot">${foot}</div>` : ""}</div>${PLAN}</div>`;
 }
 // ---------- passkeys (WebAuthn) ----------
 const b64dec = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));

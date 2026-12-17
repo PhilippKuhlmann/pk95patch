@@ -16,6 +16,7 @@ import (
 	"pk95patch/internal/core"
 	"pk95patch/internal/model"
 	"pk95patch/internal/store"
+	"pk95patch/web"
 )
 
 func init() { hashIter = 1000 } // fast password hashing in tests
@@ -207,6 +208,24 @@ func TestStatic(t *testing.T) {
 	w := do(t, s, "GET", "/", "", nil)
 	if w.Header().Get("Content-Security-Policy") == "" || w.Header().Get("X-Frame-Options") != "DENY" {
 		t.Error("security headers missing")
+	}
+}
+
+// The login page shows its drawings before anybody has signed in, in the public demo too.
+func TestLoginDrawings(t *testing.T) {
+	_, plain := newServer(t)
+	_, demo, _ := newDemo(t, Options{})
+	for name, c := range map[string]*core.Core{"normal": plain, "demo": demo} {
+		s := New(c, agentdist.NewCatalog(t.TempDir(), "test"), web.FS, Options{})
+		for _, p := range []string{"/plans/patch.svg", "/plans/patch-dark.svg"} {
+			w := do(t, s, "GET", p, "", nil)
+			if ct := w.Header().Get("Content-Type"); w.Code != http.StatusOK || ct != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg ") {
+				t.Errorf("%s: %s = %d %q", name, p, w.Code, ct)
+			}
+			if w.Header().Get("Content-Security-Policy") != csp {
+				t.Errorf("%s: %s has another content security policy", name, p)
+			}
+		}
 	}
 }
 
