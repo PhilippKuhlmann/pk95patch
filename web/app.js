@@ -2825,7 +2825,11 @@ async function updatePanel(box, alive) {
         <button class="btn gray" type="button" data-upd-check ${busy || !i.source ? "disabled" : ""}>${icon("refresh")} Nach Updates suchen</button>
         ${!busy && i.reason && (!i.source || i.available && i.helper && !i.can_install) ? `<span class="muted small">${esc(i.reason)}</span>` : ""}
       </div>
-      ${i.source ? field({ name: "auto_check", label: "Alle 12 Stunden nach neuen Versionen sehen", type: "checkbox", value: i.auto_check, wide: true, hint: "Übertragen wird nur die Versionsnummer, an GitHub. Ruht, solange der Abgleich mit OSV.dev und endoflife.date abgeschaltet ist." }) : ""}`;
+      ${i.source ? field({ name: "auto_check", label: "Alle 12 Stunden nach neuen Versionen sehen", type: "checkbox", value: i.auto_check, wide: true, hint: "Übertragen wird nur die Versionsnummer, an GitHub. Ruht, solange der Abgleich mit OSV.dev und endoflife.date abgeschaltet ist." }) : ""}
+      ${i.source && i.helper ? `${field({ name: "auto_install", label: "Neue Versionen automatisch installieren", type: "checkbox", value: i.auto_install, wide: true, hint: "Der Server startet dabei neu und ist etwa eine halbe Minute nicht erreichbar. Startet die neue Version nicht, kommt die bisherige zurück." })}
+        <div data-upd-auto ${i.auto_install ? "" : "hidden"}>${field({ name: "auto_start", label: "Täglich ab", type: "time", value: i.auto_start, hint: "Zwei Stunden lang. Laufende Aufträge, ein laufender Proxmox-Patchplan und Sperrzeiten für alle Richtlinien gehen vor, dann klappt es am nächsten Tag." })}
+        ${i.auto_install && !i.auto_check ? callout("yellow", "Pausiert", "Ohne die regelmäßige Suche nach neuen Versionen wird nichts automatisch installiert.") : ""}
+        ${i.auto_held ? callout("yellow", `Version ${esc(i.latest)} wird nicht noch einmal automatisch versucht`, "Der letzte Versuch ist fehlgeschlagen. Du kannst sie oben von Hand installieren, sonst geht es mit der nächsten Version weiter.") : ""}</div>` : ""}`;
     bindCopy(box);
     const ib = qs("[data-upd-install]", box);
     if (ib) ib.onclick = async () => {
@@ -2834,7 +2838,11 @@ async function updatePanel(box, alive) {
     };
     qs("[data-upd-check]", box).onclick = (e) => run(e.currentTarget, async () => { info = await POST("/api/update/check"); draw(); if (!info.error && !info.available) toast("PK95 Patch ist aktuell."); });
     const ac = qs('[name="auto_check"]', box);
-    if (ac) ac.onchange = () => run(null, async () => { info = await PUT("/api/update", { auto_check: ac.checked }); }, "Gespeichert.");
+    if (ac) ac.onchange = () => run(null, async () => { info = await PUT("/api/update", { auto_check: ac.checked }); draw(); }, "Gespeichert.");
+    const ai = qs('[name="auto_install"]', box), at = qs('[name="auto_start"]', box);
+    if (ai) ai.onchange = at.onchange = () => run(null, async () => {
+      try { info = await PUT("/api/update", { auto_install: ai.checked, auto_start: at.value }); } finally { draw(); }
+    }, "Gespeichert.");
   };
   const poll = () => {
     if (polling) return;

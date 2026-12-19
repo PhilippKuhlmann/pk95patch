@@ -229,6 +229,32 @@ func TestLoginDrawings(t *testing.T) {
 	}
 }
 
+// PUT /api/update changes only what is sent.
+func TestPutUpdate(t *testing.T) {
+	s, c := newServer(t)
+	put := func(body string, code int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		s.putUpdate(w, httptest.NewRequest("PUT", "/api/update", strings.NewReader(body)))
+		if w.Code != code {
+			t.Errorf("%s = %d %s", body, w.Code, w.Body)
+		}
+	}
+	put(`{"auto_install":true,"auto_start":"04:30"}`, http.StatusOK)
+	put(`{"auto_check":false}`, http.StatusOK)
+	put(`{"auto_install":false,"auto_start":"25:00"}`, http.StatusBadRequest)
+	if u := c.Update(); !u.AutoInstall || u.AutoStart != "04:30" || u.AutoCheck {
+		t.Errorf("%+v", u)
+	}
+	put(`{"auto_check":true}`, http.StatusOK)
+	if u := c.Update(); !u.AutoInstall || !u.AutoCheck {
+		t.Errorf("%+v", u)
+	}
+	if w := do(t, s, "PUT", "/api/update", `{"auto_install":true,"auto_start":"04:30"}`, nil); w.Code != http.StatusUnauthorized {
+		t.Errorf("without a session: %d", w.Code)
+	}
+}
+
 func TestAgentUpdateOffer(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := store.Open(filepath.Join(dir, "t.db"))

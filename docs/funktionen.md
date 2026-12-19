@@ -154,6 +154,11 @@ Zurück zur [README](../README.md).
 - **Einstellungen** in Reitern: *Allgemein* (Name, Adresse für Agents, Prüfintervall, Verlauf, Agent-Updates, Abgleich),
   *Aktualisierung* (PK95 Patch selbst), *Anmeldung* (Passwort, Passkeys, Abmeldung), *System* (Version, Pfade, HTTPS,
   SSH-Schlüssel). Alte Links auf `/settings#update` führen zum Reiter *Aktualisierung*.
+- **PK95 Patch automatisch aktualisieren** (*Einstellungen → Aktualisierung*, anfangs aus; nicht im Container): täglich ab der
+  gewählten Uhrzeit (Standard 05:00), zwei Stunden lang. Vorher sieht der Server noch einmal nach der neuesten Version. Er
+  wartet, solange ein Auftrag oder ein Proxmox-Patchplan läuft, und ruht in Sperrzeiten für alle Richtlinien. Jede Version
+  versucht er nur einmal: Nach einem Fehlschlag geht es von Hand oder mit der nächsten Version weiter. Braucht die regelmäßige
+  Suche nach neuen Versionen. Danach aktualisieren sich die Agents wie gewohnt.
 - **Anmeldung mit Passkey** (*Einstellungen → Anmeldung*): Fingerabdruck, Gesicht oder Geräte-PIN statt Passwort, auch
   über einen Passwortmanager oder Sicherheitsschlüssel. Hinzufügen braucht das Passwort; Entfernen meldet alle anderen
   Geräte ab; das Passwort bleibt gültig. Voraussetzung: HTTPS mit gültigem Zertifikat und ein Name statt einer

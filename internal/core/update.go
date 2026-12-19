@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,10 +25,18 @@ const (
 	updateCheckEvery = 12 * time.Hour
 	// helperWait: the path unit reacts at once; after this time the helper does not run.
 	helperWait = 2 * time.Minute
+	// The daily time for automatic updates: after the window of the default policy (03:00–05:00).
+	autoStart  = "05:00"
+	autoWindow = 120 // minutes
+	// autoFresh: before an automatic update the newest release is looked up again when older.
+	autoFresh = time.Hour
 )
 
 // ErrUpdating: no new jobs while the server is about to restart.
 var ErrUpdating = errors.New("PK95 Patch wird gerade aktualisiert – bitte in ein paar Minuten noch einmal")
+
+// ErrUpdateTime: the start time of automatic updates is none.
+var ErrUpdateTime = errors.New("Bitte eine Uhrzeit wie 05:00 angeben.")
 
 // UpdateInfo is what the settings page shows.
 type UpdateInfo struct {
@@ -39,6 +48,11 @@ type UpdateInfo struct {
 	Checked   int64  `json:"checked"`
 	Error     string `json:"error,omitempty"`
 	AutoCheck bool   `json:"auto_check"`
+	// AutoInstall: newer versions are installed by themselves, daily from AutoStart on. AutoHeld:
+	// not the newest one, an attempt has failed before.
+	AutoInstall bool   `json:"auto_install"`
+	AutoStart   string `json:"auto_start"`
+	AutoHeld    bool   `json:"auto_held,omitempty"`
 	// Source: this build knows where updates come from. Helper: it can be installed with a click.
 	Source    bool `json:"source"`
 	Helper    bool `json:"helper"`
@@ -61,8 +75,18 @@ type updateState struct {
 	Checked  int64  `json:"checked"`
 	Error    string `json:"error,omitempty"`
 	AutoOff  bool   `json:"auto_off,omitempty"`
-	Notified string `json:"notified,omitempty"` // newest version that was announced
-	Reported string `json:"reported,omitempty"` // "<version>/<started>" of the last reported result
+	Auto     bool   `json:"auto,omitempty"`       // install by itself
+	Start    string `json:"auto_start,omitempty"` // "HH:MM", empty = autoStart
+	Tried    string `json:"tried,omitempty"`      // newest version installed by itself, never tried twice
+	Notified string `json:"notified,omitempty"`   // newest version that was announced
+	Reported string `json:"reported,omitempty"`   // "<version>/<started>" of the last reported result
+}
+
+func (st updateState) start() string {
+	if st.Start == "" {
+		return autoStart
+	}
+	return st.Start
 }
 
 func (c *Core) selfUpdate() updateState {
@@ -137,12 +161,15 @@ func (c *Core) Update() UpdateInfo {
 	st := c.selfUpdate()
 	info := UpdateInfo{Current: c.Opt.Version, Latest: st.Latest, Available: selfupdate.Newer(st.Latest, c.Opt.Version), Notes: st.Notes,
 		Released: st.Released, Checked: st.Checked, Error: st.Error, AutoCheck: !st.AutoOff, Source: selfupdate.Enabled(), Helper: selfupdate.HelperReady(), Container: inContainer()}
+	info.AutoInstall, info.AutoStart = st.Auto, st.start()
 	busy := false
 	if !c.Opt.Demo {
 		var s selfupdate.Status
 		s, info.Phase, busy = c.updatePhase()
 		info.Step, info.PhaseVersion, info.PhaseError, info.Restored, info.Finished = s.Step, s.Version, s.Error, s.Restored, s.Finished
 	}
+	info.AutoHeld = st.Auto && info.Available && !busy &&
+		(st.Tried == st.Latest || info.Phase == selfupdate.Failed && info.PhaseVersion == st.Latest)
 	running, err := c.St.Jobs(store.JobFilter{States: []string{model.JobRunning}, Limit: 100})
 	switch {
 	case c.Opt.Demo:
@@ -172,6 +199,14 @@ func (c *Core) SetUpdateAutoCheck(on bool) error {
 	return c.changeUpdate(func(st *updateState) { st.AutoOff = !on })
 }
 
+// SetUpdateAuto turns automatic updates on or off and sets the time they start at ("HH:MM").
+func (c *Core) SetUpdateAuto(on bool, start string) error {
+	if !hhmm.MatchString(start) {
+		return ErrUpdateTime
+	}
+	return c.changeUpdate(func(st *updateState) { st.Auto, st.Start = on, start })
+}
+
 // CheckUpdate looks for the newest release.
 func (c *Core) CheckUpdate(ctx context.Context) (UpdateInfo, error) {
 	if c.Opt.Demo {
@@ -180,7 +215,7 @@ func (c *Core) CheckUpdate(ctx context.Context) (UpdateInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	m, err := selfupdate.Client{Version: c.Opt.Version}.Release(ctx, "")
-	announce := false
+	announce, how := false, ""
 	serr := c.changeUpdate(func(st *updateState) {
 		st.Checked, st.Error = c.now().Unix(), ""
 		if err != nil {
@@ -190,11 +225,15 @@ func (c *Core) CheckUpdate(ctx context.Context) (UpdateInfo, error) {
 		st.Latest, st.Notes, st.Released = m.Version, clipStr(strings.TrimSpace(m.Notes), 4000), m.Released
 		if announce = selfupdate.Newer(m.Version, c.Opt.Version) && st.Notified != m.Version; announce {
 			st.Notified = m.Version
+			how = "Die neue Version lässt sich unter Einstellungen → Aktualisierung installieren."
+			if st.Auto && !st.AutoOff && selfupdate.HelperReady() {
+				how = "Sie wird automatisch installiert, ab " + st.start() + " Uhr, sobald kein Auftrag läuft."
+			}
 		}
 	})
 	if announce {
 		c.Alert("server_update", "info", "PK95 Patch", "PK95 Patch "+m.Version+" ist verfügbar",
-			"Installiert ist "+c.Opt.Version+". Die neue Version lässt sich unter Einstellungen → Aktualisierung installieren.")
+			"Installiert ist "+c.Opt.Version+". "+how)
 	}
 	return c.Update(), errors.Join(err, serr)
 }
@@ -235,7 +274,8 @@ func (c *Core) updateLoop(ctx context.Context) {
 	}
 }
 
-// UpdateTick looks for new versions and reports the result of an update once.
+// UpdateTick looks for new versions, reports the result of an update once and installs a newer
+// version by itself when that is wanted.
 func (c *Core) UpdateTick(ctx context.Context) {
 	if c.Opt.Demo {
 		return
@@ -247,6 +287,44 @@ func (c *Core) UpdateTick(ctx context.Context) {
 			log.Printf("update check: %v", err)
 		}
 	}
+	c.reportUpdate()
+	c.autoUpdate(ctx)
+}
+
+// autoUpdate installs the newest release in the daily time for it: not while jobs or a patch plan
+// run, not in a freeze period for all policies, and every version only once – one that failed
+// waits for a click or for the next release.
+func (c *Core) autoUpdate(ctx context.Context) {
+	st, now := c.selfUpdate(), c.now()
+	if !st.Auto || st.AutoOff || !selfupdate.Enabled() || !selfupdate.HelperReady() || !c.Settings().Online {
+		return
+	}
+	if _, in := WindowAt(model.Group{Start: st.start(), Duration: autoWindow}, now); !in || c.frozenAt(model.Group{}, now) != nil {
+		return
+	}
+	info := c.Update()
+	if now.Unix()-info.Checked >= int64(autoFresh.Seconds()) {
+		info, _ = c.CheckUpdate(ctx)
+	}
+	if info.Error != "" || info.AutoHeld || !info.CanInstall ||
+		slices.ContainsFunc(c.Plans(), func(p Plan) bool { return p.State == PlanRunning }) {
+		return
+	}
+	err := c.InstallUpdate("der automatischen Aktualisierung")
+	if err != nil && !c.Update().CanInstall {
+		return // a job has started in between
+	}
+	if e := c.changeUpdate(func(st *updateState) { st.Tried = info.Latest }); e != nil {
+		log.Printf("update state: %v", e)
+	}
+	if err != nil {
+		c.Alert("server_update", "warning", "PK95 Patch", "Update auf "+info.Latest+" fehlgeschlagen", sentence(err.Error()))
+	}
+}
+
+// reportUpdate writes the result of the last update to the events, once.
+func (c *Core) reportUpdate() {
+	st := c.selfUpdate()
 	s, phase, _ := c.updatePhase()
 	key := s.Version + "/" + strconv.FormatInt(max(s.Started, s.Finished), 10)
 	if phase != selfupdate.Done && phase != selfupdate.Failed || st.Reported == key {
