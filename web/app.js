@@ -283,7 +283,6 @@ function openDialog(html, cls = "") {
   d.innerHTML = html;
   document.body.appendChild(d);
   d.addEventListener("close", () => setTimeout(() => d.remove(), 0));
-  d.addEventListener("click", (e) => { if (e.target === d && !d.dataset.busy) d.close(); });
   d.showModal();
   return d;
 }
@@ -389,7 +388,7 @@ function formDialog({ title, text, ic = "pencil", tone = "", fields, submit, but
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = qs('button[type="submit"]', d);
-    btn.disabled = true; d.dataset.busy = "1";
+    btn.disabled = true;
     const old = btn.innerHTML;
     btn.innerHTML = `<span class="spinner"></span> ${esc(button)}`;
     try {
@@ -397,7 +396,7 @@ function formDialog({ title, text, ic = "pencil", tone = "", fields, submit, but
       const r = await submit(formValues(form), d);
       if (r !== false) d.close();
     } catch (err) { showErrors(d, err); }
-    finally { btn.disabled = false; btn.innerHTML = old; delete d.dataset.busy; }
+    finally { btn.disabled = false; btn.innerHTML = old; }
   };
   const first = qs("input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select, textarea", d);
   if (first) first.focus();
@@ -2704,7 +2703,7 @@ PAGES["/policies"] = async (el, token) => {
         return `<section class="panel policy" aria-labelledby="pol-${esc(g.id)}">
           <header class="pol-head">
             <div class="pol-id"><h2 class="panel-title" id="pol-${esc(g.id)}">${esc(g.name)}</h2>${modePill(g.mode)}${g.builtin ? '<span class="tag">Standard</span>' : ""}</div>
-            <div class="actions"><button class="btn gray sm" type="button" data-edit="${esc(g.id)}">${icon("pencil")} Bearbeiten</button>${g.builtin ? "" : `<button class="ib gray" type="button" data-del="${esc(g.id)}" title="Löschen" aria-label="Richtlinie ${esc(g.name)} löschen">${icon("trash")}</button>`}</div>
+            <div class="actions"><button class="btn gray sm" type="button" data-edit="${esc(g.id)}">${icon("pencil")} Bearbeiten</button>${g.builtin ? "" : `<button class="btn gray sm" type="button" data-del="${esc(g.id)}" title="Löschen" aria-label="Richtlinie ${esc(g.name)} löschen">${icon("trash")}</button>`}</div>
             <div class="pol-hosts"><span class="pol-count">${plural(members.length, "Client", "Clients")}</span>${members.map((h) => `<a href="/hosts/${enc(h.id)}" data-go class="host-chip">${esc(h.name)}</a>`).join("")}</div>
           </header>
           <div class="pol-lanes">${polScale()}${pkgLane}${dockerLane}</div>

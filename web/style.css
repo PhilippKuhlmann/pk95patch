@@ -1464,6 +1464,8 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 }
 .policy-list > .panel { margin: 12px; padding: 0; }
 .pol-head { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; padding: 16px 18px 12px; }
+.pol-head .actions { display: flex; gap: 8px; align-items: stretch; align-self: start; }
+.pol-head [data-del] { width: 34px; padding: 0; }
 .pol-id { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .pol-id .panel-title { margin: 0; }
 .pol-hosts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
