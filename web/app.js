@@ -784,20 +784,21 @@ async function passkeyPanel(box) {
 
 function loginPage() {
   const pk = state.passkeys && !passkeyBlock();
-  app.innerHTML = sheet("Anmeldung", `${state.expired ? `<div style="margin-bottom:16px">${callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Bitte neu anmelden.")}</div>` : ""}${pk ? `<div class="pk-login"><div class="form-error" hidden></div><button class="btn block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button><div class="pk-or"><span>oder mit Passwort</span></div></div>` : ""}${state.locked ? `<p class="demo-note" data-demo-login>${icon("info")}<span>Demo-Modus: Benutzer <b>${esc(state.locked.user)}</b>, Passwort <b>${esc(state.locked.password)}</b></span></p>` : ""}<form novalidate>
+  app.innerHTML = sheet("Anmeldung", `${state.expired ? `<div style="margin-bottom:16px">${callout("yellow", "Abgemeldet", "Die Anmeldung ist abgelaufen. Bitte neu anmelden.")}</div>` : ""}${state.locked ? `<p class="demo-note" data-demo-login>${icon("info")}<span>Demo-Modus: Benutzer <b>${esc(state.locked.user)}</b>, Passwort <b>${esc(state.locked.password)}</b></span></p>` : ""}<form novalidate>
       <div class="form-error" hidden></div>
       ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
       ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
-      <button class="btn block ${pk ? "gray" : ""}" type="submit">Anmelden</button></form>`, "Updates für Linux- und Windows-Clients überwachen und automatisch installieren – mit Blick auf Sicherheitslücken und Support-Ende.");
+      <button class="btn block" type="submit">Anmelden</button>
+      ${pk ? `<button class="btn gray block" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>` : ""}</form>`, "Updates für Linux- und Windows-Clients überwachen und automatisch installieren – mit Blick auf Sicherheitslücken und Support-Ende.");
   qs("[data-theme-icon]").onclick = setTheme;
   const form = qs("form"), pb = qs("[data-passkey]");
-  (pb || qs("input", form)).focus();
+  qs("input", form).focus();
   if (pb) pb.onclick = async () => {
-    const box = pb.parentElement, html = pb.innerHTML;
-    showErrors(box, null); showErrors(form, null);
+    const html = pb.innerHTML;
+    showErrors(form, null);
     pb.disabled = true; pb.innerHTML = `<span class="spinner"></span> Warte auf den Passkey …`;
     try { const r = await passkeyLogin(); state.user = r.user; state.expired = false; state.maxWarned = false; lastInput = Date.now(); app.innerHTML = ""; render(); }
-    catch (err) { pb.disabled = false; pb.innerHTML = html; showErrors(box, err); }
+    catch (err) { pb.disabled = false; pb.innerHTML = html; showErrors(form, err); }
   };
   form.onsubmit = async (e) => {
     e.preventDefault();

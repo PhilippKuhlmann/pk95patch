@@ -1639,10 +1639,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .cal-entry.frozen .cal-time, .cal-entry.frozen .cal-title b { text-decoration: line-through; opacity: .6; }
 .cal-entry.frozen .cal-hosts { opacity: .5; }
 @media (max-width: 640px) { .cal-entry { grid-template-columns: 1fr; } }
-/* passkeys: login page and settings */
-.pk-login { display: grid; gap: 16px; margin-bottom: 16px; }
-.pk-or { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--muted); }
-.pk-or::before, .pk-or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+/* passkeys: settings */
 .pk-list { list-style: none; margin: 0; padding: 0; }
 .pk-list li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
 .pk-list li > .icon { flex: none; color: var(--muted); }
