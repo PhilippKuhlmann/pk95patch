@@ -141,6 +141,9 @@ einer Stunde erneut. Agents vor 0.1.2 kennen das noch nicht und werden einmal mi
 *Einstellungen → Aktualisierung* zeigt neue Versionen und installiert sie per Klick. Gesucht wird alle 12 Stunden. Die
 Agents ziehen danach von selbst nach. Startet die neue Version nicht, kommt die bisherige zurück.
 
+Auf Wunsch geht das auch ohne Klick: *Neue Versionen automatisch installieren* einschalten und eine Uhrzeit wählen (nicht mit
+Docker). Laufende Aufträge und Sperrzeiten für alle Richtlinien gehen vor.
+
 Mit Docker:
 
 ```bash

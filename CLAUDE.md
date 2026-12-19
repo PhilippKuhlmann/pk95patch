@@ -183,7 +183,9 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   `started.json` (version + MainPID) and restores the previous version otherwise. `StateDir` belongs to root. Migrations must stay
   readable for the previous version (the database is not rolled back). While an update is under way `EnqueueUntil` returns
   `ErrUpdating` and the tick rests. Releases: `make release` (signs; publishing is separate). `Base`, `Keys`, `StateDir` can be
-  set with `-ldflags -X` for an end-to-end test. Unknown arguments of `pk95patch` end with usage, never start a server.
+  set with `-ldflags -X` for an end-to-end test. `autoUpdate` (off by default, `SetUpdateAuto`) asks the same helper through
+  `InstallUpdate` in a daily window: never while a job or patch plan runs or a freeze for all policies holds, each version once
+  (`Tried`, or a failed phase of that version → `AutoHeld`). Unknown arguments of `pk95patch` end with usage, never start a server.
 - Sign-out (`core/sessions.go` from PK95 ProxBackup, setting `sessions`): idle limit and maximum (`SessionLimits`, column
   `last_seen`). Only requests the person caused count as use (`userActive`: not GET, or header `X-PK95-Active` that `api()`
   sets within a minute of a click/key/scroll) – page polling never does. Check the session before `TouchSession`, never the
