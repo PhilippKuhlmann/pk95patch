@@ -64,9 +64,9 @@ func scriptCommand(ctx context.Context, script string) (*exec.Cmd, func(), error
 func newExeName(exe string) string { return strings.TrimSuffix(exe, ".exe") + ".new.exe" }
 
 // replaceExe: a running program file cannot be overwritten, but renamed – the old one moves
-// aside (removed at the next start), the new one takes its place.
+// aside (removed when the new version works, trial.go), the new one takes its place.
 func replaceExe(tmp, exe string) error {
-	old := strings.TrimSuffix(exe, ".exe") + ".old.exe"
+	old := oldExeName(exe)
 	_ = os.Remove(old)
 	if err := os.Rename(exe, old); err != nil {
 		return err
@@ -78,8 +78,29 @@ func replaceExe(tmp, exe string) error {
 	return nil
 }
 
-// CleanupOld removes the program file a self-update moved aside.
-func CleanupOld(exe string) { _ = os.Remove(strings.TrimSuffix(exe, ".exe") + ".old.exe") }
+// oldExeName: the previous version while the new one is on trial (trial.go).
+func oldExeName(exe string) string { return strings.TrimSuffix(exe, ".exe") + ".old.exe" }
+
+func badExeName(exe string) string { return strings.TrimSuffix(exe, ".exe") + ".bad.exe" }
+
+// restoreExe puts the previous version back; the running one moves aside (removed at the next start).
+func restoreExe(exe string) error {
+	_ = os.Remove(badExeName(exe))
+	if err := os.Rename(exe, badExeName(exe)); err != nil {
+		return err
+	}
+	if err := os.Rename(oldExeName(exe), exe); err != nil {
+		_ = os.Rename(badExeName(exe), exe)
+		return err
+	}
+	return nil
+}
+
+// cleanupOld removes program files that an update or its way back moved aside.
+func cleanupOld(exe string) {
+	_ = os.Remove(oldExeName(exe))
+	_ = os.Remove(badExeName(exe))
+}
 
 // stopped: at the time limit powershell.exe is ended (the installations run in the Windows services
 // and go on).

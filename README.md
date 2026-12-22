@@ -121,6 +121,7 @@ Neue Clients kommen in die Richtlinie „Standard“, die nur meldet. Installier
 ```bash
 PK95PATCH_KEY=SCHLÜSSEL pk95patch-agent install --server URL [--fingerprint SHA256]   # oder --key (sichtbar für alle Benutzer)
 pk95patch-agent scan        # Prüfung lokal ausführen und anzeigen
+pk95patch-agent check       # antwortet der Server, und kennt er diesen Client?
 pk95patch-agent uninstall
 ```
 

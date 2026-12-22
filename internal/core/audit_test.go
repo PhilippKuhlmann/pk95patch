@@ -712,6 +712,62 @@ func TestRestartDidNotHelp(t *testing.T) {
 	step("that restart does not help either", 2, true, 200, "yes")
 }
 
+// A restart that was ordered but never came (somebody stopped the countdown, the shutdown hangs)
+// must not stay "Neustart ausgelöst": the uptime tells.
+func TestRestartDidNotHappen(t *testing.T) {
+	const title = "Neustart hat nicht stattgefunden"
+	for name, c := range map[string]struct {
+		virt string
+		up   func(ago int) int // uptime when the restart was ordered ago seconds earlier
+		want int
+	}{
+		"still up":              {"none", func(ago int) int { return 900000 + ago }, 1},
+		"restarted":             {"none", func(ago int) int { return ago - 60 }, 0},
+		"container, host clock": {"docker", func(ago int) int { return 900000 + ago }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			now := time.Now()
+			k := &testClock{t: now}
+			co := newCore(t, now)
+			co.SetNow(k.now)
+			scan := func(up int) string {
+				return strings.Replace(agentScan, "@@pkgmgr", fmt.Sprintf("@@uptime\n%d\n@@virt\ncontainer=%s\nvm=none\n@@pkgmgr", up, c.virt), 1)
+			}
+			id := agentHost(t, co, "pc", "", scan(900000))
+			_, _ = co.Enqueue(id, model.JobReboot, model.JobParams{}, "t")
+			answer(t, co, id, model.JobReboot, "\n@@reboot\nscheduled\n@@end\n")
+			look := func(after time.Duration) {
+				k.add(after)
+				_, _ = co.Enqueue(id, model.JobScan, model.JobParams{}, "t")
+				answer(t, co, id, model.JobScan, scan(c.up(int(k.now().Sub(now).Seconds()))))
+			}
+			look(5 * time.Minute) // the countdown may still run: look again, no verdict yet
+			if n := eventCount(co, title); n != 0 {
+				t.Errorf("reported too early")
+			}
+			if at := co.State(id).ScanAt; (at > k.now().Unix()) != (c.want > 0) {
+				t.Errorf("next look at %d", at)
+			}
+			look(25 * time.Minute)
+			look(time.Hour)
+			if n := eventCount(co, title); n != c.want {
+				t.Errorf("%d reports, want %d", n, c.want)
+			}
+		})
+	}
+}
+
+// Why a client refused the restart stands in the job.
+func TestRestartRefusedReason(t *testing.T) {
+	c := newCore(t, time.Now())
+	id := agentHost(t, c, "pc", "", agentScan)
+	rb, _ := c.Enqueue(id, model.JobReboot, model.JobParams{}, "t")
+	answer(t, c, id, model.JobReboot, "\n@@error\nWindows hat den Neustart abgelehnt\n@@end\n")
+	if j, _ := c.St.Job(rb.ID); j.State != model.JobFailed || !strings.Contains(j.Summary, "abgelehnt") {
+		t.Errorf("job %s %q", j.State, j.Summary)
+	}
+}
+
 // A window that began yesterday is still open after midnight.
 func TestCalendarAfterMidnight(t *testing.T) {
 	c := newCore(t, time.Date(2026, 12, 20, 0, 10, 0, 0, time.Local))

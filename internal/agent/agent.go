@@ -155,6 +155,14 @@ type Client struct {
 	HTTP   *http.Client
 }
 
+// httpError: the server answered with an error.
+type httpError struct {
+	code int
+	msg  string
+}
+
+func (e *httpError) Error() string { return fmt.Sprintf("HTTP %d: %s", e.code, e.msg) }
+
 func (c *Client) post(ctx context.Context, path string, body, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -183,7 +191,7 @@ func (c *Client) post(ctx context.Context, path string, body, out any) error {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(data, &e)
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, e.Error)
+		return &httpError{resp.StatusCode, e.Error}
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)
@@ -229,9 +237,11 @@ type Agent struct {
 	Exec func(ctx context.Context, script string, live io.Writer) (stdout, stderr string, exit int, err error)
 	// Exe is the program file a self-update replaces (default: the running executable).
 	Exe string
+	// Polled is called after each successful poll (nil = nobody wants to know).
+	Polled func()
 
 	updateErr    string               // reported with the next poll
-	updateFailed map[string]time.Time // version → last failed attempt (retry after an hour)
+	updateFailed map[string]time.Time // version → not before (an hour after a failure, a day after it was taken back)
 }
 
 // ErrRestart: the agent replaced its program file; the caller exits and systemd starts the
@@ -260,6 +270,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	host, _ := os.Hostname()
 	backoff := 5 * time.Second
 	a.Log.Info("agent started", "server", a.Cfg.Server, "version", Version)
+	a.takenBack()
 	for ctx.Err() == nil {
 		var job model.AgentJob
 		req := model.AgentPoll{Version: Version, Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, UpdateError: a.updateErr}
@@ -280,6 +291,9 @@ func (a *Agent) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = 5 * time.Second
+		if a.Polled != nil {
+			a.Polled()
+		}
 		if job.ID != 0 {
 			a.handle(ctx, job) // jobs first; the update follows when the agent is idle
 			continue
@@ -288,7 +302,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			if err := a.SelfUpdate(ctx, *job.Update); err != nil {
 				a.Log.Error("self-update failed", "version", job.Update.Version, "err", err)
 				a.updateErr = "Version " + job.Update.Version + ": " + err.Error()
-				a.updateFailed[job.Update.Version] = time.Now()
+				a.updateFailed[job.Update.Version] = time.Now().Add(time.Hour)
 				continue
 			}
 			a.Log.Info("self-update installed, restarting", "version", job.Update.Version)
@@ -301,13 +315,36 @@ func (a *Agent) Run(ctx context.Context) error {
 	return nil
 }
 
-// mayUpdate: not retried within an hour after a failure.
+// takenBack: a version that did not work here (trial.go) is reported to the server and rests.
+func (a *Agent) takenBack() {
+	exe, err := a.exe()
+	if err != nil {
+		return
+	}
+	if t := readTrial(exe); t != nil && t.Version != Version && time.Since(time.Unix(t.Back, 0)) < trialAgain {
+		a.updateErr = "Version " + t.Version + ": " + t.Reason + ". Der Agent ist wieder auf Version " + Version + "."
+		a.updateFailed = map[string]time.Time{t.Version: time.Unix(t.Back, 0).Add(trialAgain)}
+	}
+}
+
+// mayUpdate: not while this version is on trial (its way back would be lost), and not again soon
+// after a failure.
 func (a *Agent) mayUpdate(version string) bool {
 	if a.updateFailed == nil {
 		a.updateFailed = map[string]time.Time{}
 	}
-	t, failed := a.updateFailed[version]
-	return !failed || time.Since(t) > time.Hour
+	if exe, err := a.exe(); err == nil && onTrial(exe) {
+		return false
+	}
+	return time.Now().After(a.updateFailed[version])
+}
+
+// exe is the program file a self-update replaces.
+func (a *Agent) exe() (string, error) {
+	if a.Exe != "" {
+		return a.Exe, nil
+	}
+	return ProgramFile()
 }
 
 // signedSum checks the signature of the release with the key built into this agent and returns the
@@ -348,14 +385,9 @@ func (a *Agent) SelfUpdate(ctx context.Context, u model.AgentUpdate) error {
 	if err != nil {
 		return err
 	}
-	exe := a.Exe
-	if exe == "" {
-		if exe, err = os.Executable(); err != nil {
-			return err
-		}
-		if r, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = r
-		}
+	exe, err := a.exe()
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
@@ -408,7 +440,12 @@ func (a *Agent) SelfUpdate(ctx context.Context, u model.AgentUpdate) error {
 		}
 	}
 	if err == nil {
-		err = replaceExe(tmp, exe)
+		err = (&trial{Version: u.Version, From: Version}).save(exe)
+	}
+	if err == nil {
+		if err = replaceExe(tmp, exe); err != nil {
+			_ = os.Remove(trialPath(exe))
+		}
 	}
 	if err != nil {
 		_ = os.Remove(tmp)

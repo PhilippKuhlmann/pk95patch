@@ -326,6 +326,16 @@ func TestKernelReboot(t *testing.T) {
 			t.Errorf("%s with %s: %s, want %s", c.running, c.other, got, c.want)
 		}
 	}
+	// a container runs the kernel of its host: one installed inside never starts, however new
+	for virt, want := range map[string]string{"lxc": "no", "docker": "no", "none": "kernel"} {
+		dir := t.TempDir()
+		putFile(t, dir+"/uname", "#!/bin/sh\necho 6.1.0-18-amd64\n", 0o755)
+		putFile(t, dir+"/systemd-detect-virt", "#!/bin/sh\necho "+virt+"\n", 0o755)
+		putFile(t, dir+"/boot/vmlinuz-6.1.0-28-amd64", "", 0o644)
+		if got := Parse(runLib(t, dir, "PM=none\npk_reboot", "PK95_TEST_BOOT="+dir+"/boot")).Reboot; got != want {
+			t.Errorf("container %s with a newer kernel: %s, want %s", virt, got, want)
+		}
+	}
 	// a pinned kernel: one restart by PK95 Patch, then no more – until the next new kernel
 	dir := stubs(t)
 	harmless(t, dir)

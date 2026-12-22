@@ -46,9 +46,6 @@ func logWriter() io.Writer {
 
 // run: as a Windows service when the service manager started us, else in the foreground.
 func run() error {
-	if exe, err := os.Executable(); err == nil {
-		agent.CleanupOld(exe)
-	}
 	isSvc, err := svc.IsWindowsService()
 	if err != nil {
 		return err
@@ -146,6 +143,7 @@ func install(args []string) error {
 	if err := copySelf(agent.BinaryPath); err != nil {
 		return fmt.Errorf("Programm nach %s kopieren: %w", agent.BinaryPath, err)
 	}
+	agent.EndTrial(agent.BinaryPath)
 	s, err := m.OpenService(agent.ServiceName)
 	if err == nil {
 		_ = s.Delete()
@@ -234,6 +232,7 @@ func uninstall() error {
 		k.Close()
 	}
 	_ = os.RemoveAll(agent.DataDir)
+	agent.EndTrial(agent.BinaryPath)
 	_ = os.Remove(agent.BinaryPath)
 	_ = os.Remove(filepath.Dir(agent.BinaryPath))
 	fmt.Println("PK95 Patch Agent ist entfernt (Windows Update installiert wieder selbst). Den Rechner in der Weboberfläche löschen, wenn er nicht mehr gebraucht wird.")

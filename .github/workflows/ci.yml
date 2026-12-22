@@ -37,7 +37,11 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go test -count=1 -run TestWindows ./internal/hostscript/ ./internal/agentdist/
+      - run: go test -count=1 -run 'TestWindows|TestTrial' ./internal/hostscript/ ./internal/agentdist/ ./internal/agent/
+      - name: Agent as a service, back from a version that crashes
+        env:
+          PK95PATCH_E2E: throwaway
+        run: go test -count=1 -v -run TestServiceUpdate ./cmd/pk95patch-agent/
 
   install:
     runs-on: ubuntu-latest
@@ -48,6 +52,8 @@ jobs:
           go-version-file: go.mod
       - name: Install, update and roll back with systemd
         run: sudo env "PATH=$PATH" PK95PATCH_E2E=throwaway sh deploy/e2e.sh
+      - name: Agent as a service, back from a version that crashes
+        run: sudo env "PATH=$PATH" PK95PATCH_E2E=throwaway go test -count=1 -v -run TestServiceUpdate ./cmd/pk95patch-agent/
 
   image:
     needs: [test, install]

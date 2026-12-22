@@ -63,6 +63,7 @@ func install(args []string) error {
 	if err := copySelf(agent.BinaryPath); err != nil {
 		return fmt.Errorf("Programm nach %s kopieren: %w", agent.BinaryPath, err)
 	}
+	agent.EndTrial(agent.BinaryPath)
 	if err := os.WriteFile(agent.UnitPath, []byte(agent.Unit), 0o644); err != nil {
 		return fmt.Errorf("systemd-Unit schreiben: %w", err)
 	}
@@ -86,6 +87,7 @@ func uninstall() error {
 	_ = exec.Command("systemctl", "daemon-reload").Run()
 	_ = os.Remove(agent.ConfigPath)
 	_ = os.Remove(filepath.Dir(agent.ConfigPath))
+	agent.EndTrial(agent.BinaryPath)
 	_ = os.Remove(agent.BinaryPath)
 	fmt.Println("PK95 Patch Agent ist entfernt. Den Client in der Weboberfläche löschen, wenn er nicht mehr gebraucht wird.")
 	return nil
