@@ -264,8 +264,14 @@ function sessionWarning(ss) {
 }
 
 // ---------- toasts ----------
+// placeToasts moves the toasts into the topmost open dialog: a modal dialog covers everything outside and makes it inert.
+function placeToasts() {
+  const box = document.getElementById("toasts"), home = qsa("dialog[open]").pop() || document.body;
+  if (box.parentNode !== home) home.appendChild(box);
+  return box;
+}
 function toast(text, kind = "ok") {
-  const box = document.getElementById("toasts");
+  const box = placeToasts();
   const el = document.createElement("div");
   el.className = "toast " + (kind === "error" ? "error" : "");
   el.setAttribute("role", kind === "error" ? "alert" : "status");
@@ -282,8 +288,11 @@ function openDialog(html, cls = "") {
   d.className = cls;
   d.innerHTML = html;
   document.body.appendChild(d);
-  d.addEventListener("close", () => setTimeout(() => d.remove(), 0));
+  const title = qs(".dlg-title", d);
+  if (title) { title.id = "dlg-" + rid(); d.setAttribute("aria-labelledby", title.id); }
+  d.addEventListener("close", () => { placeToasts(); setTimeout(() => d.remove(), 0); });
   d.showModal();
+  placeToasts();
   return d;
 }
 
@@ -463,6 +472,8 @@ const eolSub = (e) => (!e ? "" : e.state === "eol" ? (e.eol ? `<div class="t-sub
   `${e.eol ? `<div class="t-sub">bis ${esc(fmtDate(e.eol))}</div>` : ""}${e.via === "distro" && e.upstream_state === "eol" ? '<div class="t-sub">Upstream beendet</div>' : ""}`);
 const fmtDate = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || "")); return m ? `${m[3]}.${m[2]}.${m[1]}` : String(s || ""); };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// nameList: "a, b, c und 4 weitere" for the dialogs of bulk actions (plain text; never "und 1 weitere")
+const nameList = (names, max = 8) => names.length <= max + 1 ? names.join(", ") : `${names.slice(0, max).join(", ")} und ${names.length - max} weitere`;
 function addMin(hhmm, min) { const [h, m] = String(hhmm || "0:0").split(":").map(Number); const t = (h * 60 + m + min) % 1440; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; }
 function windowText(g) {
   const days = !g.days || !g.days.length ? "täglich" : DAY_ORDER.filter((d) => g.days.includes(d)).map((d) => DAYS[d]).join(", ");
@@ -492,6 +503,8 @@ const vulnBadge = (v) => {
   if (!parts.length) return `<span class="vbs" title="${esc(tip)}"><span class="muted small">keine behebbaren</span>${openTag}</span>`;
   return `<span class="vbs" title="${esc(tip)}">${parts.join("")}${openTag}</span>`;
 };
+// vulnInfo: without a complete lookup "none" would be wrong – earlier findings stay visible beside the note
+const vulnInfo = (v, assessed) => assessed ? vulnBadge(v) : `${v && int(v.critical) + int(v.high) + int(v.medium) + int(v.low) + int(v.unknown) ? vulnBadge(v) + " " : ""}<span class="muted small" title="Abgleich ausgeschaltet, noch nicht gelaufen, unvollständig oder für dieses System nicht verfügbar">nicht abgeglichen</span>`;
 // swVulns turns the per-severity counts of a software entry into the shape vulnBadge reads.
 const swVulns = (s) => {
   const all = s.counts || {}, fix = s.fix_counts || {};
@@ -562,7 +575,7 @@ function shell() {
         <button class="bar-btn desk-only" type="button" data-collapse aria-label="Menü ein- oder ausklappen" title="Menü ein- oder ausklappen">${icon("menu")}</button>
         <a href="/" data-go class="brand"><img src="/logo.svg" alt=""><span>PK95 Patch</span></a>
         <span class="tag inst-tag" data-inst ${state.instance ? "" : "hidden"}>${esc(state.instance)}</span>
-        ${state.demo ? '<span class="tag" title="${state.locked ? "Beispieldaten" : "Simulierte Clients (PK95PATCH_DEMO=1)"}">Demo</span>' : ""}
+        ${state.demo ? `<span class="tag" title="${state.locked ? "Beispieldaten" : "Simulierte Clients (PK95PATCH_DEMO=1)"}">Demo</span>` : ""}
       </div>
       <div class="right">
         <a class="bar-btn alert-ind" href="/jobs?state=active" data-go data-job-ind title="Laufende Aufträge" aria-label="Laufende Aufträge" hidden>${icon("sync")}<span class="alert-count"></span></a>
@@ -633,17 +646,13 @@ function drawInd() {
 }
 
 // toastLocked: the answer of the public demo to everything that would change something. It stands
-// once, above an open dialog too (top layer), and goes by itself.
+// once and goes by itself.
 function toastLocked(text) {
   qsa("#toasts [data-locked]").forEach((t) => t.remove());
   toast(text, "error");
   const box = qs("#toasts"), el = box.lastElementChild;
   el.dataset.locked = "";
   setTimeout(() => el.remove(), 5000);
-  if (!box.showPopover) return;
-  box.popover = "manual";
-  if (box.matches(":popover-open")) box.hidePopover();
-  box.showPopover();
 }
 
 function pageHead(title, sub = "", actions = "", back = null) {
@@ -692,15 +701,31 @@ async function render() {
 }
 
 // every re-runs fn every ms while the page is shown; ms may be a function (adaptive interval).
+// A page has one loop: a new call replaces the old one, even while its fn still waits for an answer.
+let pageLoop = 0;
 function every(ms, token, fn) {
   if (token !== pageToken) return;
+  clearTimeout(pageTimer);
+  const loop = ++pageLoop, on = () => token === pageToken && loop === pageLoop;
   const wait = () => (typeof ms === "function" ? ms() : ms);
   const tick = async () => {
-    if (token !== pageToken) return;
+    if (!on()) return;
     try { await fn(); } catch (e) { /* keep last view */ }
-    if (token === pageToken) pageTimer = setTimeout(tick, wait());
+    if (on()) pageTimer = setTimeout(tick, wait());
   };
   pageTimer = setTimeout(tick, wait());
+}
+
+// keepFocus runs draw, which rebuilds root, and gives the keyboard focus back to the same control
+// (found by its data attributes or link; the position decides between equal ones).
+function keepFocus(root, draw) {
+  const a = document.activeElement;
+  if (!a || a === root || !root.contains(a)) { draw(); return; }
+  const key = (x) => [...x.attributes].filter((t) => /^(data-|href$|name$)/.test(t.name)).map((t) => `${t.name}=${t.value}`).join("|");
+  const k = key(a), same = () => qsa(a.tagName, root).filter((x) => key(x) === k), i = same().indexOf(a);
+  draw();
+  const l = same(), x = l[i] || l[0];
+  if (k && x) x.focus({ preventScroll: true });
 }
 
 // ---------- login & setup ----------
@@ -853,7 +878,14 @@ async function jobDialog(id, after) {
   d.addEventListener("close", () => { clearTimeout(timer); if (wasActive && after) after(); });
   const load = async () => {
     let j;
-    try { j = await GET(`/api/jobs/${enc(id)}`); } catch (e) { qs(".dlg-text", d).textContent = e.message; return; }
+    clearTimeout(timer);
+    try { j = await GET(`/api/jobs/${enc(id)}`); } catch (e) {
+      if (!d.open) return;
+      const again = e.network || e.status >= 500; // a restart of the server or its proxy: the job goes on
+      qs(".dlg-text", d).textContent = e.message + (again ? " Neuer Versuch in wenigen Sekunden …" : "");
+      if (again) timer = setTimeout(load, 5000);
+      return;
+    }
     if (!d.open) return;
     const active = j.state === "queued" || j.state === "running";
     wasActive = wasActive || active;
@@ -896,9 +928,12 @@ const pveTasks = (p) => (p.tasks ? plural(p.tasks, "Aufgabe läuft", "Aufgaben l
 // pveLabel: "Proxmox VE 8.2.7 · Cluster prod" for lists
 const pveLabel = (p) => (!p ? "" : [`${PVE_NAMES[p.product] || "Proxmox"} ${p.version || ""}`.trim(), p.cluster ? `Cluster ${p.cluster}` : p.product === "pve" ? "Einzelknoten" : ""].filter(Boolean).join(" · "));
 async function rebootHost(h, after) {
-  const p = h.pve;
-  let text = "Der Client startet in wenigen Sekunden neu. Danach prüft PK95 Patch ihn erneut.";
-  if (p && p.product === "pbs") {
+  const p = h.pve, os = h.os || {};
+  // Windows warns signed-in users first (windowsCountdown on the server)
+  let text = (os.id !== "windows" ? "Der Client startet in wenigen Sekunden neu." : os.variant === "workstation" ? "Angemeldete Benutzer bekommen eine Meldung, nach 5 Minuten startet der PC neu." : "Windows startet nach einer Minute Vorwarnung neu.") + " Danach prüft PK95 Patch ihn erneut.";
+  if (p && p.unknown) {
+    text = "<b>Proxmox hat bei der letzten Prüfung nicht geantwortet.</b> Ob Gäste oder Aufgaben laufen, ist unbekannt; der Neustart würde sie beenden. Sieh vorher auf dem Knoten nach." + (p.cluster ? " Nicht mehrere Knoten gleichzeitig neu starten (Quorum)." : "");
+  } else if (p && p.product === "pbs") {
     text = "Proxmox Backup Server. " + (p.tasks ? `<b>Laut letzter Prüfung ${p.tasks === 1 ? "läuft 1 Aufgabe" : `laufen ${int(p.tasks)} Aufgaben`}</b> (Sicherung, Verify, Sync …) – sie werden abgebrochen und die betroffenen Sicherungen schlagen fehl. ` : "Laut letzter Prüfung laufen keine Aufgaben. ") + "Am besten außerhalb der Sicherungszeiten neu starten.";
   } else if (p && p.product === "pve") {
     text = `Proxmox-Knoten${p.cluster ? ` im Cluster „${esc(p.cluster)}“` : ""}. ` +
@@ -907,6 +942,15 @@ async function rebootHost(h, after) {
   }
   if (!(await confirmDialog({ title: `${h.name} neu starten?`, text, button: "Neu starten", tone: "red", ic: "power" }))) return;
   try { await POST(`/api/hosts/${enc(h.id)}/reboot`); toast("Neustart beauftragt."); if (after) after(); } catch (e) { toastErr(e); }
+}
+// bulkRebootText: who restarts, and what stands against it on Proxmox (the server skips those nodes).
+function bulkRebootText(hosts) {
+  const win = hosts.filter((h) => h.os_id === "windows").length, pve = hosts.filter((h) => h.pve);
+  const load = (h) => [h.pve.product === "pve" ? pveGuests(h.pve) : "", h.pve.tasks ? plural(h.pve.tasks, "Aufgabe", "Aufgaben") : ""].filter(Boolean).join(", ");
+  return `<b>${esc(nameList(hosts.map((h) => h.name)))}</b><br>` +
+    [win < hosts.length ? "Der Neustart beginnt in wenigen Sekunden." : "", win ? "Windows warnt angemeldete Benutzer vorher: PCs 5 Minuten, Windows Server eine Minute." : ""].filter(Boolean).join(" ") +
+    (pve.length ? `<br><br><b>Proxmox:</b> ${esc(nameList(pve.map((h) => `${h.name} (${h.pve.unknown ? "Gäste und Aufgaben unbekannt" : load(h) ? "laufend: " + load(h) : "nichts läuft"})`)))}, Stand letzte Prüfung. ` +
+      "PK95 Patch überspringt Knoten, auf denen Gäste oder Aufgaben laufen (oder das unbekannt ist), die zu Ceph gehören, deren Cluster kein Quorum hat oder in deren Cluster gerade ein anderer Knoten neu startet oder ein Patchplan läuft. Den Grund nennt die Meldung danach. Für ganze Cluster gibt es den Proxmox-Patchplan." : "");
 }
 // upgradeDialog: security / all / selected packages, optionally reboot afterwards.
 function upgradeDialog(h, inv, selected, after) {
@@ -981,18 +1025,19 @@ PAGES["/proxmox"] = async (el, token) => {
     const r = await GET("/api/pveplans");
     if (token !== pageToken) return false;
     const t = r.targets || [], plans = r.plans || [];
-    qs("[data-body]", el).innerHTML = (!t.length ? `<div class="panel">${empty("Keine Proxmox-VE-Knoten", "Sobald ein Proxmox-VE-Knoten geprüft ist (Agent oder SSH), erscheint er hier – Knoten eines Clusters zusammengefasst.", "", "server")}</div>` :
+    const box = qs("[data-body]", el);
+    keepFocus(box, () => { box.innerHTML = (!t.length ? `<div class="panel">${empty("Keine Proxmox-VE-Knoten", "Sobald ein Proxmox-VE-Knoten geprüft ist (Agent oder SSH), erscheint er hier – Knoten eines Clusters zusammengefasst.", "", "server")}</div>` :
       `<div class="plan-targets">${t.map((x) => `<div class="panel plan-target"><div class="panel-head"><div class="panel-title">${esc(x.title)}</div>${x.ceph ? pill("Ceph", "blue") : ""}</div>
         <div class="pt-body"><div class="muted small">${esc(TOPO[x.kind] || x.kind)}${x.kind !== "standalone" ? ` · ${int(x.nodes)} Knoten, ${int(x.hosts)} davon in PK95 Patch` : ""}</div>
         ${x.active ? `<a class="btn gray sm" href="/proxmox?plan=${enc(x.active)}" data-go>${icon("eye")} Laufenden Plan ansehen</a>` : `<button class="btn sm" type="button" data-plan="${esc(x.key)}">${icon("play")} Patchplan erstellen…</button>`}</div></div>`).join("")}</div>`) +
       `<div class="section-title" style="margin-top:24px">Pläne</div>` + (!plans.length ? `<div class="panel">${empty("Noch keine Patchpläne", "", "", "list")}</div>` :
       `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Zustand</th><th>Plan</th><th>Knoten</th><th>Gestartet</th></tr></thead><tbody>
-      ${plans.map((p) => `<tr class="dt-row" data-open="${esc(p.id)}" style="cursor:pointer"><td data-l="Zustand">${planPill(p.state)}</td>
-        <td data-l="Plan"><b>${esc(p.title)}</b><div class="t-sub">${p.mode === "migrate" ? "Gäste verschieben" : "ohne Verschieben"}${p.message ? " · " + esc(p.message) : ""}</div></td>
+      ${plans.map((p) => `<tr class="dt-row" data-href="/proxmox?plan=${enc(p.id)}" style="cursor:pointer"><td data-l="Zustand">${planPill(p.state)}</td>
+        <td data-l="Plan"><a class="t-main row-main" href="/proxmox?plan=${enc(p.id)}" data-go>${esc(p.title)}</a><div class="t-sub">${p.mode === "migrate" ? "Gäste verschieben" : "ohne Verschieben"}${p.message ? " · " + esc(p.message) : ""}</div></td>
         <td data-l="Knoten">${planNodes(p)}</td><td data-l="Gestartet" class="small nowrap">${esc(fmtTime(p.created, true))}<div class="t-sub">${esc(p.by)}</div></td></tr>`).join("")}
-      </tbody></table></div></div>`);
+      </tbody></table></div></div>`); });
     qsa("[data-plan]", el).forEach((b) => b.onclick = () => planDialog(t.find((x) => x.key === b.dataset.plan)));
-    qsa("[data-open]", el).forEach((row) => row.onclick = () => go(`/proxmox?plan=${enc(row.dataset.open)}`));
+    bindRowLinks(box);
     return plans.some((p) => p.state === "running");
   };
   let busy = await load();
@@ -1116,7 +1161,7 @@ async function reportDialog() {
 function releaseDialog(h, after) {
   const d = openDialog(`<form method="dialog" novalidate><div class="dlg-head"><span class="dlg-ic red">${icon("rocket")}</span><div class="grow"><div class="dlg-title">Distributions-Upgrade – ${esc(h.name)}</div><p class="dlg-text" data-sub></p></div></div>
     <div class="dlg-body"><div class="form-error" hidden></div><div data-rb>${loadingPanel()}</div></div>
-    <div class="dlg-foot"><button class="btn gray" type="button" data-recheck>${icon("refresh")} Neu prüfen</button><span class="spacer"></span><button class="btn gray" type="button" data-cancel>Schließen</button><button class="btn red" type="submit" data-go-rel disabled>${icon("rocket")} Upgrade starten</button></div></form>`, "wide");
+    <div class="dlg-foot"><button class="btn gray" type="button" data-recheck hidden>${icon("refresh")} Neu prüfen</button><span class="spacer"></span><button class="btn gray" type="button" data-cancel>Schließen</button><button class="btn red" type="submit" data-go-rel disabled>${icon("rocket")} Upgrade starten</button></div></form>`, "wide");
   qs("[data-cancel]", d).onclick = () => d.close();
   const box = qs("[data-rb]", d), goBtn = qs("[data-go-rel]", d), reBtn = qs("[data-recheck]", d);
   let o = null, waiting = 0;
@@ -1168,7 +1213,8 @@ function releaseDialog(h, after) {
       waiting = j.id; draw();
       for (let i = 0; i < 200 && d.open; i++) {
         await new Promise((res) => setTimeout(res, 2000));
-        const jj = await GET(`/api/jobs/${enc(j.id)}`);
+        let jj;
+        try { jj = await GET(`/api/jobs/${enc(j.id)}`); } catch (e) { if (e.network || e.status >= 500) continue; throw e; } // the server is away for a moment
         if (jj.state !== "queued" && jj.state !== "running") {
           waiting = 0;
           if (jj.state !== "ok") showErrors(d, new Error("Prüfung fehlgeschlagen: " + (jj.summary || jj.state)));
@@ -1176,7 +1222,8 @@ function releaseDialog(h, after) {
           return;
         }
       }
-    } catch (e) { waiting = 0; showErrors(d, e); }
+      if (d.open) throw new Error("Der Client hat die Prüfung noch nicht abgeschlossen. Sie steht unter „Aufträge“; öffne diesen Dialog danach noch einmal.");
+    } catch (e) { waiting = 0; if (d.open) { draw(); showErrors(d, e); } }
   };
   reBtn.onclick = () => check();
   qs("form", d).onsubmit = async (e) => {
@@ -1278,7 +1325,7 @@ PAGES["/blocks"] = async (el, token) => {
 async function freezeDialog(after) {
   let groups = [];
   try { const r = await GET("/api/groups"); groups = r.groups || r; } catch (e) { /* all servers still works */ }
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date().toLocaleDateString("sv-SE"); // YYYY-MM-DD of the local day (toISOString is UTC)
   formDialog({
     title: "Sperrzeit eintragen", ic: "calendar",
     text: "In diesem Zeitraum installieren die Richtlinien nichts und starten nichts neu. Die Clients werden weiter geprüft; Meldungen zu neuen Sicherheitsupdates kommen wie gewohnt.",
@@ -1339,6 +1386,7 @@ PAGES["/calendar"] = async (el, token) => {
 PAGES["/containers"] = async (el, token) => {
   let all = false;
   const pick = new Set();
+  let shown = [];
   el.innerHTML = pageHead("Container", "Docker-Container und Web-Anwendungen aller Clients und ob es Neues gibt. Compose-Dienste lassen sich hier aktualisieren (pull und neu erstellen).",
     `<button class="btn" type="button" data-upd disabled>${icon("download")} Auswahl aktualisieren</button>`) +
     `<div class="rp-bar"><div class="seg" role="group" aria-label="Filter"><button type="button" data-f="upd" aria-pressed="true">Mit neuem Image</button><button type="button" data-f="all" aria-pressed="false">Alle</button></div></div><div data-list>${loadingPanel()}</div>`;
@@ -1349,13 +1397,16 @@ PAGES["/containers"] = async (el, token) => {
     if (token !== pageToken) return;
     const list = (r.containers || []).filter((v) => all || v.update === "update");
     const apps = (r.apps || []).filter((a) => all || a.update);
+    shown = list;
+    prunePick(pick, list.map(ctKey)); // only what is listed can be updated
+    sync();
     qs("[data-list]", el).innerHTML = (apps.length ? `<div class="panel flush"><div class="panel-head" style="padding-top:12px"><div class="panel-title">Web-Anwendungen <span class="muted small">${all ? plural(apps.length, "Installation", "Installationen") : plural(apps.length, "mit Update", "mit Update")}</span></div></div>
       <p class="panel-intro" style="padding:0 16px 8px">WordPress, Nextcloud und Nextcloud AIO – aktualisiert wird auf der Seite des Clients unter „Anwendungen“.</p>${appTable(apps, true, true)}</div>` : "") + (!list.length ? `<div class="panel">${empty(all ? "Keine Container" : "Alle Images aktuell", all ? "Auf keinem Client meldet Docker Container." : "Kein Container hat ein neueres Image – oder es ist nicht prüfbar (privat, lokal gebaut). „Alle“ zeigt jeden Container.", "", "apps")}</div>` :
       `<div class="panel flush">${containerTable(list, pick, true)}</div>`);
     qsa("[data-ct]", el).forEach((c) => c.onchange = () => { if (c.checked) pick.add(c.dataset.ct); else pick.delete(c.dataset.ct); sync(); });
   };
   qsa("[data-f]", el).forEach((b) => b.onclick = () => { all = b.dataset.f === "all"; qsa("[data-f]", el).forEach((x) => x.setAttribute("aria-pressed", String(x === b))); load(); });
-  btn.onclick = () => updateContainers([...pick], () => { pick.clear(); sync(); load(); });
+  btn.onclick = () => updateContainers(shown.filter((v) => v.target && pick.has(ctKey(v))), (ok) => { ok.forEach((v) => pick.delete(ctKey(v))); sync(); load(); });
   await load();
   every(30000, token, load);
 };
@@ -1488,7 +1539,9 @@ function hostDialog(h, groups, publicKey, done) {
 const DASH_ROWS = 10; // installations and events shown before "Alle …"
 // updClass: what a client has to install ("" = not checked yet). Containers and web applications count too.
 const updClass = (h) => h.security ? "security" : h.updates || h.docker_updates || h.app_updates ? "updates" : h.scanned ? "ok" : "";
-const isDown = (h) => h.state === "error" || h.state === "offline";
+// last_error: the last check failed, whatever the state says – open security updates outrank it there
+const isDown = (h) => h.state === "error" || h.state === "offline" || !!h.last_error;
+const unassessed = (h) => !h.disabled && !!h.scanned && (!h.assessed || !!h.incomplete); // its vulnerabilities are not (all) known
 // the parts of the table; a client stands in the first one that fits
 const OPEN_PARTS = [
   ["Fehler", "error", isDown],
@@ -1501,7 +1554,7 @@ const OPEN_PARTS = [
 function openReasons(h) {
   const r = [], crit = int(h.vulns.critical);
   if (h.state === "offline") r.push(`Kein Kontakt ${fmtSince(h.last_seen)}`);
-  else if (h.state === "error") r.push("Prüfung fehlgeschlagen");
+  else if (isDown(h)) r.push("Prüfung fehlgeschlagen");
   if (h.security) r.push(plural(h.security, "Sicherheitsupdate", "Sicherheitsupdates"));
   if ((h.eol_items || []).length) r.push(`ohne Support: ${h.eol_items.join(", ")}`);
   if (crit) r.push(plural(crit, "kritische Lücke", "kritische Lücken"));
@@ -1533,12 +1586,12 @@ function outlookRow(o, hosts) {
   const tile = (href, ic, label, tone, value, sub) => `<a class="otile ${tone}" href="${href}" data-go><span class="ot-ic">${icon(ic)}</span>
     <span class="ot-tx"><span class="ot-l">${label}</span><span class="ot-v">${esc(value)}</span><span class="ot-s" title="${esc(sub)}">${esc(sub)}</span></span></a>`;
   const names = (l) => l.map((h) => h.name).join(", "), on = hosts.filter((h) => !h.disabled);
-  const crit = int(v.critical), high = int(v.high), noFix = int(v.open_critical) + int(v.open_high);
+  const crit = int(v.critical), high = int(v.high), noFix = int(v.open_critical) + int(v.open_high), un = on.filter(unassessed).length;
   const boot = on.filter((h) => h.reboot), eol = on.filter((h) => h.eol === "eol"), soon = on.filter((h) => h.eol === "soon");
   const next = up.filter((u) => u.start === up[0].start), pk = next.reduce((n, u) => n + int(u.packages), 0);
   return `<nav class="outlook four" aria-label="Sicherheitslücken, Neustarts, Support-Ende und nächste Installation">
-    ${tile("/vulns", "warn", "Sicherheitslücken", crit ? "crit" : high ? "warn" : "", crit + high ? `${crit + high} behebbar` : "Keine behebbaren",
-      int(t.unassessed) ? `${plural(int(t.unassessed), "Client wird", "Clients werden")} noch abgeglichen` : crit + high ? [crit ? `${crit} kritisch` : "", high ? `${high} hoch` : ""].filter(Boolean).join(", ") : noFix ? `${noFix} kritische oder hohe ohne Fix` : "weder kritisch noch hoch")}
+    ${tile("/vulns", "warn", "Sicherheitslücken", crit ? "crit" : high ? "warn" : "", crit + high ? `${crit + high} behebbar` : un && un === on.filter((h) => h.scanned).length ? "Nicht abgeglichen" : "Keine behebbaren",
+      crit + high || un ? [crit ? `${crit} kritisch` : "", high ? `${high} hoch` : "", un ? `${plural(un, "Client", "Clients")} nicht abgeglichen` : ""].filter(Boolean).join(", ") : noFix ? `${noFix} kritische oder hohe ohne Fix` : "weder kritisch noch hoch")}
     ${tile("/hosts?filter=reboot", "power", "Neustart", boot.length ? "warn" : "", boot.length ? `${plural(boot.length, "Client", "Clients")} offen` : "Keiner nötig", boot.length ? names(boot) : "kein Client wartet darauf")}
     ${tile("/hosts?filter=eol", "clock", "Support-Ende", eol.length ? "crit" : soon.length ? "warn" : "", eol.length ? `${plural(eol.length, "Client", "Clients")} ohne Support` : soon.length ? `Endet bald auf ${plural(soon.length, "Client", "Clients")}` : "Alles unterstützt",
       eol.length || soon.length ? names(eol.length ? eol : soon) : "in den nächsten 180 Tagen")}
@@ -1592,8 +1645,8 @@ PAGES["/"] = async (el, token) => {
       const [first = "", ...rest] = openReasons(h), href = `/hosts/${enc(h.id)}`, info = [h.job ? `${KIND[h.job.kind] || h.job.kind} ${h.job.state === "running" ? "läuft" : "wartet"}` : "", h.last_error, ...rest].filter(Boolean).join(" · ");
       const when = h.job ? `${pill(h.job.state === "running" ? "Läuft" : "Wartet", "blue", true, h.job.state === "running")}`
         : h.state === "offline" ? "wenn erreichbar" : h.frozen ? `<span title="Sperrzeit bis ${esc(h.frozen)}">Sperre bis ${esc(h.frozen.slice(0, 6))}</span>` : h.next_window ? esc(fmtNext(h.next_window)) : "von Hand";
-      const btn = h.job || h.state === "offline" ? "" : h.security ? `<button class="ib" type="button" data-sec="${esc(h.id)}" title="Sicherheitsupdates installieren" aria-label="Sicherheitsupdates auf ${esc(h.name)} installieren">${icon("download")}</button>`
-        : h.state === "error" ? `<button class="ib" type="button" data-scan="${esc(h.id)}" title="Erneut prüfen" aria-label="${esc(h.name)} erneut prüfen">${icon("refresh")}</button>` : "";
+      const btn = h.job || h.state === "offline" ? "" : h.security && !isDown(h) ? `<button class="ib" type="button" data-sec="${esc(h.id)}" title="Sicherheitsupdates installieren" aria-label="Sicherheitsupdates auf ${esc(h.name)} installieren">${icon("download")}</button>`
+        : isDown(h) ? `<button class="ib" type="button" data-scan="${esc(h.id)}" title="Erneut prüfen" aria-label="${esc(h.name)} erneut prüfen">${icon("refresh")}</button>` : "";
       return `<tr class="row-link" data-href="${href}"><td class="ds-st">${openPill(h)}</td>${dashClient(h.id, h.name, h.os)}<td class="ds-name"><a class="t-main row-main" href="${href}" data-go title="${esc(first)}">${esc(first)}</a></td>
         <td class="ds-msg">${dashText(info)}</td><td class="ds-when" title="Richtlinie ${esc(h.group_name)}: ${esc((MODES[h.group_mode] || MODES.off)[0])}">${when}</td><td class="act">${btn}</td></tr>`;
     };
@@ -1667,15 +1720,16 @@ async function addHost() {
 
 // ---------- hosts ----------
 const HFILTERS = [["all", "Alle"], ["todo", "Handlungsbedarf"], ["security", "Sicherheitsupdates"], ["updates", "Mit Updates"], ["vulns", "Kritische Lücken"], ["eol", "Support-Ende"], ["reboot", "Neustart"], ["error", "Fehler"]];
-const needsAttention = (h) => !h.disabled && (["security", "error", "offline", "eol"].includes(h.state) || h.reboot || h.eol === "eol" || int(h.vulns.critical) > 0);
+const needsAttention = (h) => !h.disabled && (isDown(h) || ["security", "eol"].includes(h.state) || h.reboot || h.eol === "eol" || int(h.vulns.critical) > 0);
 const hostMatches = (h, f) => f === "all" || (f === "todo" ? needsAttention(h) :
-  f === "security" ? h.security > 0 : f === "updates" ? h.updates > 0 : f === "reboot" ? h.reboot : f === "error" ? ["error", "offline"].includes(h.state) :
+  f === "security" ? h.security > 0 : f === "updates" ? h.updates > 0 : f === "reboot" ? h.reboot : f === "error" ? !h.disabled && isDown(h) :
   f === "vulns" ? int(h.vulns.critical) + int(h.vulns.high) > 0 : f === "eol" ? !!h.eol : true);
-const hostOrder = (a, b) => (HRANK[b.state] || 0) - (HRANK[a.state] || 0) || int(b.vulns.critical) - int(a.vulns.critical) || int(b.vulns.high) - int(a.vulns.high) || byName(a, b);
+const hRank = (h) => h.disabled ? HRANK.disabled : isDown(h) ? HRANK.error : HRANK[h.state] || 0;
+const hostOrder = (a, b) => hRank(b) - hRank(a) || int(b.vulns.critical) - int(a.vulns.critical) || int(b.vulns.high) - int(a.vulns.high) || byName(a, b);
 // eolCell: support column of the server list – ended and ending soon told apart
 const eolCell = (h) => !h.eol ? (h.scanned ? '<span class="muted">in Ordnung</span>' : '<span class="muted">—</span>') :
   `${pill(h.eol === "eol" ? "Ohne Support" : "Endet bald", h.eol === "eol" ? "rose" : "amber")}<div class="t-sub">${esc([...(h.eol_items || []), ...(h.soon_items || [])].slice(0, 2).join(", "))}</div>`;
-const vulnCell = (h) => !h.scanned ? '<span class="muted">—</span>' : h.assessed ? vulnBadge(h.vulns) : '<span class="muted small" title="Abgleich ausgeschaltet, noch nicht gelaufen oder für dieses System nicht verfügbar">nicht abgeglichen</span>';
+const vulnCell = (h) => !h.scanned ? '<span class="muted">—</span>' : vulnInfo(h.vulns, h.assessed);
 
 // ---- clients list: grouping, sorting, one-line rows ----
 const GROUPBY = [["", "Nicht gruppieren"], ["site", "Nach Standort"], ["group", "Nach Richtlinie"], ["state", "Nach Zustand"], ["os", "Nach System"]];
@@ -1689,39 +1743,40 @@ const HSORT = {
 // osShort: "Debian GNU/Linux 12 (bookworm)" → "Debian 12", "Ubuntu 22.04.4 LTS" → "Ubuntu 22.04 LTS"
 const osShort = (h) => (h.os || "").replace(" GNU/Linux", "").replace(/\s*\([^)]*\)\s*$/, "").replace(/(\d+\.\d+)\.\d+/, "$1");
 // the colour bucket of a client in the group health bar
-const hBucket = (h) => h.disabled ? "off" : ["error", "offline", "eol"].includes(h.state) ? "bad" : h.state === "security" ? "sec" : h.state === "updates" ? "upd" : h.state === "ok" ? "ok" : "off";
+const hBucket = (h) => h.disabled ? "off" : isDown(h) || h.state === "eol" ? "bad" : h.state === "security" ? "sec" : h.state === "updates" ? "upd" : h.state === "ok" ? "ok" : "off";
 const HBUCKETS = [["bad", "Fehler, offline oder ohne Support"], ["sec", "mit Sicherheitsupdates"], ["upd", "mit Updates"], ["ok", "aktuell"], ["off", "neu oder deaktiviert"]];
 function groupHosts(list, by) {
   const name = (h) => by === "site" ? h.site || "" : by === "group" ? h.group_name : by === "state" ? (HSTATE[h.disabled ? "disabled" : h.state] || HSTATE.new)[0] : osShort(h) || "Unbekannt";
   const m = new Map();
   for (const h of list) { const k = name(h); if (!m.has(k)) m.set(k, []); m.get(k).push(h); }
-  const worst = (hs) => Math.max(...hs.map((h) => HRANK[h.disabled ? "disabled" : h.state] || 0));
+  const worst = (hs) => Math.max(...hs.map(hRank));
   return [...m].map(([k, hs]) => ({ key: k || "-", name: k || (by === "site" ? "Ohne Standort" : "–"), hosts: hs, rank: worst(hs) }))
     .sort((a, b) => (a.key === "-") - (b.key === "-") || b.rank - a.rank || a.name.localeCompare(b.name, "de"));
 }
-function groupHead(g, by, open, allSel) {
+function groupHead(g, by, open, sel) {
+  const chosen = g.hosts.filter((h) => sel.has(h.id)).length;
   const n = {}; g.hosts.forEach((h) => { const b = hBucket(h); n[b] = (n[b] || 0) + 1; });
   const tip = HBUCKETS.filter(([b]) => n[b]).map(([b, l]) => `${n[b]} ${l}`).join(", ");
   const bar = HBUCKETS.filter(([b]) => n[b]).map(([b]) => `<span class="hb-${b}" style="flex:${n[b]}"></span>`).join("");
   const sec = g.hosts.filter((h) => h.security > 0).length, bad = n.bad || 0, reb = g.hosts.filter((h) => h.reboot).length;
   const note = [bad ? `<span class="bad">${plural(bad, "Problem", "Probleme")}</span>` : "", sec ? `<span class="warn-ink">${sec} mit Sicherheitsupdates</span>` : "", reb ? `${reb} Neustart nötig` : ""].filter(Boolean).join(", ") || (n.upd ? `${n.upd} mit Updates` : '<span class="muted">alles aktuell</span>');
-  return `<tr class="grp-row"><td class="cb-col"><label class="sv-cb"><input type="checkbox" data-gsel="${esc(g.key)}" ${allSel ? "checked" : ""} aria-label="Alle in ${esc(g.name)} auswählen"></label></td>
-    <td colspan="7"><button type="button" class="grp-tog" data-gtog="${esc(g.key)}" aria-expanded="${open}">${icon("chevron-down", "sm")}<b>${esc(g.name)}</b><span class="grp-n">${g.hosts.length}</span>
+  return `<tr class="grp-row"><td class="cb-col"><label class="sv-cb"><input type="checkbox" data-gsel="${esc(g.key)}" aria-label="Alle in ${esc(g.name)} auswählen"></label></td>
+    <td colspan="7"><button type="button" class="grp-tog" data-gtog="${esc(g.key)}" aria-expanded="${open}">${icon("chevron-down", "sm")}<b>${esc(g.name)}</b><span class="grp-n">${!open && chosen ? `${chosen} von ${g.hosts.length} ausgewählt` : g.hosts.length}</span>
       <span class="grp-bar" role="img" aria-label="${esc(tip)}" title="${esc(tip)}">${bar}</span><span class="grp-note">${note}</span></button></td></tr>`;
 }
 function hostLine(h, by, sel) {
   const os = osShort(h) || (h.state === "new" ? "noch nicht geprüft" : "");
   const extra = by !== "site" ? h.site || "" : "";
-  const tip = [h.address, TRANSPORT[h.transport], virtLabel(h), h.pve ? [pveLabel(h.pve), h.pve.product === "pve" ? pveGuests(h.pve) : "", pveTasks(h.pve)].filter(Boolean).join(", ") : "", h.site].filter(Boolean).join(" – ");
+  const tip = [h.address, TRANSPORT[h.transport], virtLabel(h), h.pve ? [pveLabel(h.pve), h.pve.unknown ? "Gäste und Aufgaben unbekannt" : h.pve.product === "pve" ? pveGuests(h.pve) : "", pveTasks(h.pve)].filter(Boolean).join(", ") : "", h.site].filter(Boolean).join(" – ");
   const st = h.job ? `<span class="hl-job"><span class="spinner sm"></span> ${esc(KIND[h.job.kind] || h.job.kind)} ${h.job.state === "running" ? "läuft" : "wartet"}</span>` : h.rebooting ? `<span class="hl-job"><span class="spinner sm"></span> Neustart läuft</span>` : hostPill(h.disabled ? "disabled" : h.state);
   const pol = `${esc(h.group_name)}${h.frozen ? ` ${icon("lock", "sm")}` : ""}`;
   const polTip = `${(MODES[h.group_mode] || MODES.off)[0]}${h.frozen ? `, Sperrzeit bis ${h.frozen}` : ""}${h.next_window ? `, nächstes Fenster ${fmtNext(h.next_window)}` : ""}`;
   const upd = !h.scanned ? '<span class="muted">—</span>' : h.updates ? `<b>${int(h.updates)}</b>${h.security ? ` <span class="warn-ink small">${int(h.security)} Sich.</span>` : ""}` : '<span class="muted">0</span>';
   const eol = !h.eol ? (h.scanned ? '<span class="muted">ok</span>' : '<span class="muted">—</span>') : `<span title="${esc([...(h.eol_items || []), ...(h.soon_items || [])].join(", "))}">${pill(h.eol === "eol" ? "Ohne Support" : "Endet bald", h.eol === "eol" ? "rose" : "amber")}</span>`;
-  return `<tr class="dt-row ${HTONE[h.state] || ""} ${h.disabled ? "off" : ""}" data-href="/hosts/${enc(h.id)}">
+  return `<tr class="dt-row ${HTONE[!h.disabled && isDown(h) ? "error" : h.state] || ""} ${h.disabled ? "off" : ""}" data-href="/hosts/${enc(h.id)}">
     <td class="cb-col"><label class="sv-cb"><input type="checkbox" data-sel="${esc(h.id)}" ${sel.has(h.id) ? "checked" : ""} aria-label="${esc(h.name)} auswählen"></label></td>
     <td data-l="Client" class="hl-name" title="${esc(tip)}"><a class="t-main" href="/hosts/${enc(h.id)}" data-go>${esc(h.name)}</a><span class="hl-os">${esc(os)}${extra ? `<span class="hl-site"> – ${esc(extra)}</span>` : ""}</span>
-      ${!h.disabled && h.last_error ? `<div class="small bad hl-err">${esc(h.last_error)}</div>` : ""}</td>
+      ${!h.disabled && h.last_error ? `<div class="small bad hl-err" title="${esc(h.last_error)}">${esc(h.last_error)}</div>` : ""}</td>
     <td data-l="Zustand"><span class="hl-state">${st}${h.reboot && !h.rebooting ? `<span class="tag hl-reboot" title="Ein Neustart ist nötig, damit die Updates wirken">${icon("power", "sm")}Neustart</span>` : ""}</span></td>
     <td data-l="Richtlinie" class="small" title="${esc(polTip)}">${pol}</td>
     <td data-l="Updates" class="num nowrap">${upd}</td>
@@ -1733,7 +1788,7 @@ function hostLine(h, by, sel) {
 PAGES["/hosts"] = async (el, token) => {
   const qp = new URLSearchParams(location.search);
   let filter = HFILTERS.some(([k]) => k === qp.get("filter")) ? qp.get("filter") : lsGet("pk95patch-hf") || "all";
-  let q = "", group = "", site = qp.get("site") || lsGet("pk95patch-site") || "";
+  let q = "", group = "", site = qp.get("site") || (qp.has("filter") ? "" : lsGet("pk95patch-site")) || ""; // a link to a filter means all sites
   let by = lsGet("pk95patch-hby"), sort = lsGet("pk95patch-hsort") || "urgency";
   const coll = new Set(JSON.parse(lsGet("pk95patch-hcoll") || "[]"));
   const sel = new Set();
@@ -1763,7 +1818,7 @@ PAGES["/hosts"] = async (el, token) => {
   qsa("[data-f]", el).forEach((b) => b.onclick = () => { filter = b.dataset.f; lsSet("pk95patch-hf", filter); draw(); });
   let groupsKey = "";
   const reload = async () => { data = await GET("/api/hosts"); if (token === pageToken) draw(); };
-  const poll = () => { clearTimeout(pageTimer); every(() => ((data.hosts || []).some((h) => h.job) ? 4000 : 20000), token, reload); };
+  const poll = () => { every(() => ((data.hosts || []).some((h) => h.job) ? 4000 : 20000), token, reload); };
   const refresh = async () => { await reload(); poll(); }; // after an action: fast refresh at once
   const draw = () => {
     const hosts = data.hosts || [];
@@ -1787,7 +1842,7 @@ PAGES["/hosts"] = async (el, token) => {
       (!site || (site === "-" ? !h.site : (h.site || "").toLowerCase() === site.toLowerCase())) &&
       (!q || [h.name, h.address, h.os, h.group_name, h.site, ...(h.software || [])].join(" ").toLowerCase().includes(q)))
       .sort(hostOrder);
-    for (const id of [...sel]) if (!hosts.some((h) => h.id === id)) sel.delete(id);
+    prunePick(sel, list.map((h) => h.id)); // actions hit only what the filters show (a closed group tells how many are chosen)
     const box = qs("[data-list]", el);
     if (!hosts.length) { box.innerHTML = `<div class="panel">${empty("Noch keine Clients", "Agent installieren oder einen Client per SSH hinzufügen.", "", "server")}</div>`; drawBulk(); return; }
     if (!list.length) { box.innerHTML = `<div class="panel">${empty("Keine Treffer", "Filter oder Suche ändern.", "", "search")}</div>`; drawBulk(); return; }
@@ -1798,14 +1853,19 @@ PAGES["/hosts"] = async (el, token) => {
       <th class="cb-col"><label class="sv-cb"><input type="checkbox" data-all aria-label="Alle auswählen"></label></th>${th("name", "Client")}${th("urgency", "Zustand")}<th>Richtlinie</th>${th("updates", "Updates", "num")}${th("vulns", "Lücken")}<th>Support</th>${th("scanned", "Geprüft")}</tr></thead>
       ${groups.map((g) => {
         const open = !by || !coll.has(by + ":" + g.key);
-        return `<tbody>${by ? groupHead(g, by, open, g.hosts.every((h) => sel.has(h.id))) : ""}${open ? g.hosts.map((h) => hostLine(h, by, sel)).join("") : ""}</tbody>`;
+        return `<tbody>${by ? groupHead(g, by, open, sel) : ""}${open ? g.hosts.map((h) => hostLine(h, by, sel)).join("") : ""}</tbody>`;
       }).join("")}
       </table></div></div><p class="muted small" style="margin:8px 16px">${list.length} von ${hosts.length} Clients${by ? `, ${plural(groups.length, "Gruppe", "Gruppen")} – <button type="button" class="linkish" data-collall>${groups.every((g) => coll.has(by + ":" + g.key)) ? "alle ausklappen" : "alle einklappen"}</button>` : ""}</p>`;
     bindRowLinks(box);
     const all = qs("[data-all]", box);
-    all.checked = list.length > 0 && list.every((h) => sel.has(h.id));
+    // marks sets the boxes of all and of the groups: checked, or half when only some are chosen
+    const marks = () => [[all, list], ...qsa("[data-gsel]", box).map((c) => [c, groups.find((x) => x.key === c.dataset.gsel).hosts])].forEach(([c, hs]) => {
+      const n = hs.filter((h) => sel.has(h.id)).length;
+      c.checked = n === hs.length; c.indeterminate = n > 0 && n < hs.length;
+    });
+    marks();
     all.onchange = () => { list.forEach((h) => all.checked ? sel.add(h.id) : sel.delete(h.id)); draw(); };
-    qsa("[data-sel]", box).forEach((c) => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); drawBulk(); });
+    qsa("[data-sel]", box).forEach((c) => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); marks(); drawBulk(); });
     qsa("[data-gsel]", box).forEach((c) => c.onchange = () => { const g = groups.find((x) => x.key === c.dataset.gsel); g.hosts.forEach((h) => c.checked ? sel.add(h.id) : sel.delete(h.id)); draw(); });
     qsa("[data-gtog]", box).forEach((b) => b.onclick = () => { const k = by + ":" + b.dataset.gtog; coll.has(k) ? coll.delete(k) : coll.add(k); lsSet("pk95patch-hcoll", JSON.stringify([...coll])); draw(); });
     qsa("[data-sort]", box).forEach((b) => b.onclick = () => { sort = b.dataset.sort; lsSet("pk95patch-hsort", sort); draw(); });
@@ -1828,7 +1888,7 @@ PAGES["/hosts"] = async (el, token) => {
     qsa("[data-b]", bar).forEach((b) => b.onclick = () => bulkAction(b, b.dataset.b));
   };
   const bulkAction = async (btn, a) => {
-    const ids = [...sel];
+    const hosts = (data.hosts || []).filter((h) => sel.has(h.id)), ids = hosts.map((h) => h.id), names = `<b>${esc(nameList(hosts.map((h) => h.name)))}</b>`;
     if (a === "none") { sel.clear(); draw(); return; }
     if (a === "group") {
       formDialog({ title: "Richtlinie ändern", ic: "calendar", text: `${plural(ids.length, "Client", "Clients")} in eine andere Update-Richtlinie verschieben.`,
@@ -1843,8 +1903,8 @@ PAGES["/hosts"] = async (el, token) => {
         submit: async (v) => { await POST("/api/hosts/site", { ids, site: v.site }); toast("Gespeichert."); await refresh(); } });
       return;
     }
-    if (a === "reboot" && !(await confirmDialog({ title: `${plural(ids.length, "Client", "Clients")} neu starten?`, text: "Die Clients starten in wenigen Sekunden neu.", button: "Neu starten", ic: "power" }))) return;
-    if ((a === "security" || a === "all") && !(await confirmDialog({ title: a === "security" ? "Sicherheitsupdates installieren?" : "Alle Updates installieren?", text: `Auf ${plural(ids.length, "Client", "Clients")}. Ausschlüsse der jeweiligen Richtlinie gelten. Es wird nicht neu gestartet.`, button: "Installieren", tone: "", ic: "download" }))) return;
+    if (a === "reboot" && !(await confirmDialog({ title: `${plural(ids.length, "Client", "Clients")} neu starten?`, text: bulkRebootText(hosts), button: "Neu starten", ic: "power" }))) return;
+    if ((a === "security" || a === "all") && !(await confirmDialog({ title: `${a === "security" ? "Sicherheitsupdates" : "Alle Updates"} auf ${plural(ids.length, "Client", "Clients")} installieren?`, text: `${names}<br>Ausschlüsse der jeweiligen Richtlinie gelten. Es wird nicht neu gestartet.`, button: "Installieren", tone: "", ic: "download" }))) return;
     const body = a === "scan" || a === "reboot" ? { ids, action: a } : { ids, action: "upgrade", mode: a, reboot: false };
     await run(btn, async () => {
       const r = await POST("/api/hosts/bulk", body);
@@ -1863,26 +1923,30 @@ const HTABS = [["updates", "Updates", "download"], ["software", "Wichtige Pakete
 const CTSTATE = { update: ["neues Image", "amber"], current: ["aktuell", "green"], pinned: ["per Digest fest", ""], private: ["privat – nicht prüfbar", ""],
   local: ["lokal gebaut", ""], unknown: ["Prüfung fehlgeschlagen", "rose"], unchecked: ["noch nicht geprüft", ""] };
 const ctPill = (v) => { const [l, t] = CTSTATE[v.update] || [v.update, ""]; return `<span title="${esc(v.detail || "")}">${pill(l, t)}</span>`; };
+const ctKey = (v) => (v.host_id || "") + "|" + (v.target || "");
+// prunePick drops from a selection what is not on the page any more: nobody sees that it is still chosen
+const prunePick = (set, keys) => { const on = new Set(keys); for (const k of [...set]) if (!on.has(k)) set.delete(k); };
 // containerTable: rows of containers; checkboxes for Compose services (pick: Set of "host|target")
 function containerTable(list, pick, withHost) {
   return `<div class="table-wrap"><table class="resp"><thead><tr><th class="cb-col"></th>${withHost ? "<th>Client</th>" : ""}<th>Container</th><th>Image</th><th>Compose</th><th>Zustand</th><th>Image-Stand</th></tr></thead><tbody>
-    ${list.map((v) => { const key = (v.host_id || "") + "|" + (v.target || ""); return `<tr><td class="cb-col">${v.target ? `<label class="sv-cb"><input type="checkbox" data-ct="${esc(key)}" ${pick.has(key) ? "checked" : ""} aria-label="${esc(v.name)} auswählen"></label>` : ""}</td>
+    ${list.map((v) => { const key = ctKey(v); return `<tr><td class="cb-col">${v.target ? `<label class="sv-cb"><input type="checkbox" data-ct="${esc(key)}" ${pick.has(key) ? "checked" : ""} aria-label="${esc(v.name)} auswählen"></label>` : ""}</td>
       ${withHost ? `<td data-l="Client"><a href="/hosts/${enc(v.host_id)}#containers" data-go>${esc(v.host)}</a></td>` : ""}
       <td data-l="Container"><b>${esc(v.name)}</b></td><td data-l="Image" class="mono small">${esc(v.image)}</td>
       <td data-l="Compose" class="small">${v.project ? `${esc(v.project)} / ${esc(v.service)}` : '<span class="muted" title="Mit docker run gestartet – PK95 Patch kann ihn nicht neu erstellen">docker run</span>'}</td>
       <td data-l="Zustand" class="small">${esc(v.state)}</td><td data-l="Image-Stand">${ctPill(v)}</td></tr>`; }).join("")}</tbody></table></div>`;
 }
-// updateContainers: one docker job per host for the picked "host|target" keys
-async function updateContainers(keys, after) {
-  const byHost = {};
-  keys.forEach((k) => { const [h, t] = k.split("|"); (byHost[h] = byHost[h] || []).push(t); });
-  const n = keys.length;
-  if (!(await confirmDialog({ title: `${n === 1 ? "Container" : n + " Container"} aktualisieren?`, text: "Je Dienst: neues Image laden (docker compose pull), Container neu erstellen (docker compose up -d). Der Dienst ist dabei kurz nicht erreichbar. Daten in Volumes bleiben erhalten.", button: "Aktualisieren", tone: "", ic: "download" }))) return;
-  try {
-    for (const [h, targets] of Object.entries(byHost)) await POST(`/api/hosts/${enc(h)}/docker`, { targets });
-    toast("Aktualisierung beauftragt.");
-    if (after) after();
-  } catch (e) { toastErr(e); }
+// updateContainers: one docker job per client for the picked containers; after gets those that were ordered
+async function updateContainers(list, after) {
+  const services = [...new Map(list.map((v) => [ctKey(v), v])).values()], n = services.length;
+  if (!n || !(await confirmDialog({ title: `${n === 1 ? "Container" : n + " Container"} aktualisieren?`, text: `<b>${esc(nameList(services.map((v) => `${v.target} (${v.host})`)))}</b><br>Je Dienst: neues Image laden (docker compose pull), Container neu erstellen (docker compose up -d). Der Dienst ist dabei kurz nicht erreichbar. Daten in Volumes bleiben erhalten.`, button: "Aktualisieren", tone: "", ic: "download" }))) return;
+  const ok = [], failed = [];
+  for (const [id, vs] of groupBy(services, (v) => v.host_id)) {
+    try { await POST(`/api/hosts/${enc(id)}/docker`, { targets: vs.map((v) => v.target) }); ok.push(...vs); }
+    catch (e) { if (e.told) return; failed.push(`${vs[0].host}: ${e.message}`); }
+  }
+  if (failed.length) toast(`${ok.length ? "Nicht überall beauftragt. " : ""}${failed.join("; ")}`, "error");
+  else toast("Aktualisierung beauftragt.");
+  if (ok.length && after) after(ok);
 }
 
 // ---------- web applications (WordPress, Nextcloud, Nextcloud AIO) ----------
@@ -1997,10 +2061,13 @@ PAGES["/hosts/:id"] = async (el, token) => {
       else if (live || prev) { done = await GET(`/api/jobs/${enc((live && live.id) || prev.id)}`); live = null; }
     } catch (e) { /* keep the last view */ }
   };
-  const draw = () => {
+  const draw = () => keepFocus(el, paint);
+  const paint = () => {
     const d = r.detail, h = d.host, row = d.row, inv = d.inv || {}, g = d.group || {}, rk = d.risk || {};
     const isWin = (inv.os || {}).id === "windows";
     const up = inv.upgradable || [];
+    prunePick(pick, up.filter((u) => !(d.blocked || {})[u.name]).map((u) => u.name)); // installed or blocked meanwhile
+    prunePick(ctPick, (d.containers || []).map(ctKey));
     const findings = [];
     for (const sw of rk.software || []) for (const f of sw.vulns || []) findings.push({ ...f, sw });
     const shownF = findings.filter((f) => vulnAll === "all" || (vulnAll === "high" ? SRANK[f.severity] >= 4 : !!f.fixed));
@@ -2033,6 +2100,9 @@ PAGES["/hosts/:id"] = async (el, token) => {
       (d.reboot_hold ? ` <b>Automatisch nicht:</b> ${esc(d.reboot_hold)}` : g.reboot === "needed" && g.mode !== "off" ? " Die Richtlinie startet ihn im nächsten Wartungsfenster neu." : "")));
     if ((inv.repo_issues || []).includes("enterprise-unauthorized")) notes.push(callout("yellow", "Proxmox-Enterprise-Repository ohne Abo",
       "<code>apt update</code> bekommt von enterprise.proxmox.com „401 Unauthorized“ – Updates aus diesem Repository fehlen. Entweder ein Abo eintragen oder das Enterprise-Repo deaktivieren und <code>pve-no-subscription</code> aktivieren (Knoten → Updates → Repositories)."));
+    const deadRepos = (inv.repo_issues || []).filter((x) => x.startsWith("fetch-failed:")).map((x) => x.slice(13));
+    if (deadRepos.length) notes.push(callout("yellow", deadRepos.length > 1 ? "Paketquellen nicht erreichbar" : "Paketquelle nicht erreichbar",
+      `${esc(deadRepos.join(", "))} – dafür gilt der letzte bekannte Stand, neue Updates von dort fehlen.`));
     if (inv.pve && inv.pve.product === "pve" && g.mode === "security") notes.push(callout("yellow", "„Nur Sicherheitsupdates“ auf einem Proxmox-Knoten",
       "Die Proxmox-Paketquellen haben keine eigene Security-Quelle – Pakete wie pve-manager, qemu-server oder der Kernel werden so nie installiert. Für Proxmox-Knoten die Richtlinie „Alle Updates“ (full-upgrade) verwenden."));
     if ((inv.removals || []).length) notes.push(callout("yellow", "Das Upgrade entfernt Pakete", `full-upgrade würde ${esc(inv.removals.join(", "))} entfernen (meist ersetzte Pakete). Proxmox-Kernpakete entfernt PK95 Patch nie – dann bricht es ab.`));
@@ -2087,15 +2157,16 @@ PAGES["/hosts/:id"] = async (el, token) => {
             <td data-l="Version" class="mono small">${esc(s.upstream)}<div class="t-sub">${esc(s.version)}</div></td>
             <td data-l="Update" class="small">${swUpdate(s, (s.packages || []).filter((n) => (inv.kept_back || []).includes(n)), (inv.kept_back || []).filter((n) => (inv.held || []).includes(n)), (t, c) => `<div class="t-sub ${c}">${esc(t)}</div>`)}</td>
             <td data-l="Support">${eolPill(s.eol)}${eolSub(s.eol)}</td>
-            <td data-l="Lücken">${s.id === "kernel" ? '<span class="muted small" title="Für den Kernel gibt es tausende Einträge – maßgeblich sind seine Sicherheitsupdates.">über Kernel-Updates</span>' : s.category === "Web-Anwendung" ? '<span class="muted small">siehe Anwendungen</span>' : rk.updated && rk.online && rk.ecosystem ? vulnBadge(swVulns(s)) : '<span class="muted small">nicht abgeglichen</span>'}</td>
+            <td data-l="Lücken">${s.id === "kernel" ? '<span class="muted small" title="Für den Kernel gibt es tausende Einträge – maßgeblich sind seine Sicherheitsupdates.">über Kernel-Updates</span>' : s.category === "Web-Anwendung" ? '<span class="muted small">siehe Anwendungen</span>' : vulnInfo(swVulns(s), s.checked)}</td>
             <td data-l="Pakete" class="small mono">${esc((s.packages || []).join(", "))}</td></tr>`).join("")}</tbody></table></div>
           <p class="muted small" style="margin:8px 16px 16px">${riskNote(rk, inv)}</p></div>`;
       },
       vulns: () => {
         if (rk.updated && !rk.online) return `<div class="panel">${empty("Abgleich ausgeschaltet", "Sicherheitslücken werden nicht abgefragt. Einschalten unter <a href=\"/settings\" data-go>Einstellungen</a>.", "", "shield")}</div>`;
-        if (!rk.updated) return `<div class="panel">${empty("Noch nicht abgeglichen", "Nach der ersten Prüfung gleicht PK95 Patch die wichtigen Pakete mit der Schwachstellen-Datenbank OSV ab.", "", "shield")}</div>`;
+        if (!rk.updated) return `<div class="panel">${empty("Noch nicht abgeglichen", rk.error ? riskNote({ ...rk, online: true }, inv) : "Nach der ersten Prüfung gleicht PK95 Patch die wichtigen Pakete mit der Schwachstellen-Datenbank OSV ab.", "", "shield")}</div>`;
         if (!rk.ecosystem) return `<div class="panel">${empty("Für dieses System nicht verfügbar", `Die Schwachstellen-Datenbank kennt ${esc(inv.os && inv.os.name || "dieses System")} nicht. Sicherheitsupdates erkennt PK95 Patch trotzdem über den Paketmanager.`, "", "shield")}</div>`;
-        return `<div class="panel flush"><div class="panel-head"><div class="panel-title">${plural(findings.length, "bekannte Lücke", "bekannte Lücken")} <span class="muted small">${findings.filter((f) => f.fixed).length} per Update behebbar</span></div>
+        if (!row.assessed && !findings.length) return `<div class="panel">${empty("Nicht abgeglichen", riskNote(rk, inv), "", "shield")}</div>`;
+        return `<div class="panel flush">${row.assessed && !row.incomplete ? "" : `<div style="padding:16px 16px 0">${callout("yellow", "Nicht vollständig abgeglichen", "Hier stehen nur die bisher bekannten Lücken, es können welche fehlen.")}</div>`}<div class="panel-head"><div class="panel-title">${plural(findings.length, "bekannte Lücke", "bekannte Lücken")} <span class="muted small">${findings.filter((f) => f.fixed).length} per Update behebbar</span></div>
           <div class="seg" role="group">${[["fix", "Per Update behebbar"], ["high", "Kritisch & hoch"], ["all", "Alle"]].map(([k, l]) => `<button type="button" data-va="${k}" aria-pressed="${vulnAll === k}">${l}</button>`).join("")}</div></div>
           ${shownF.length ? vulnTable(shownF.map((f) => ({ ...f, software: f.sw.name, pkg: f.sw.source, upgrade: f.sw.upgrade }))) : `<div style="padding:0 16px 16px">${empty(vulnAll === "fix" ? "Nichts per Update zu beheben" : "Keine kritischen oder hohen Lücken", findings.length ? `${plural(findings.filter((f) => !f.fixed).length, "Lücke hat", "Lücken haben")} noch keinen Fix der Distribution – unter „Alle“ zu sehen.` : "Für die erkannten Pakete sind keine Lücken bekannt.", "", "check")}</div>`}
           <p class="muted small" style="margin:8px 16px 16px">${riskNote(rk, inv)}</p></div>`;
@@ -2133,7 +2204,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
         if (!jobs.length) return `${views}</div><div class="panel">${empty("Noch keine Aufträge", "", "", "list")}</div>`;
         return `${views}</div><div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Zustand</th><th>Auftrag</th><th>Auslöser</th><th>Zeit</th><th>Dauer</th></tr></thead><tbody>
           ${jobs.map((j) => `<tr class="dt-row" data-job="${int(j.id)}" style="cursor:pointer"><td data-l="Zustand">${jobPill(j.state)}</td>
-            <td data-l="Auftrag"><b>${esc(KIND[j.kind] || j.kind)}</b><div class="t-sub">${esc(j.summary || "")}</div></td>
+            <td data-l="Auftrag"><button class="t-main row-main" type="button" data-job="${int(j.id)}">${esc(KIND[j.kind] || j.kind)}</button><div class="t-sub">${esc(j.summary || "")}</div></td>
             <td data-l="Auslöser" class="small">${esc(j.trigger || "")}</td><td data-l="Zeit" class="small nowrap">${esc(fmtTime(j.started || j.created, true))}</td>
             <td data-l="Dauer" class="small nowrap">${esc(fmtDur(j.started, j.ended) || "—")}</td></tr>`).join("")}</tbody></table></div></div>`;
       },
@@ -2158,8 +2229,8 @@ PAGES["/hosts/:id"] = async (el, token) => {
           <tr><td>Laufzeit</td><td>${inv.uptime ? esc(fmtUptime(inv.uptime)) : "—"}</td></tr>
           <tr><td>Paketverwaltung</td><td>${inv.pkgmgr === "winupdate" ? `Windows Update${up.some((u) => u.origin === "winget") ? " · winget" : ""}` : esc(inv.pkgmgr || "—")}${(inv.held || []).length ? ` <span class="muted small">· gesperrt: ${esc(inv.held.join(", "))}</span>${h.disabled || row.job ? "" : ` <button class="btn gray sm" type="button" data-unhold style="margin-left:6px">Sperre aufheben…</button>`}` : ""}</td></tr>
           ${(inv.hooks || []).length ? `<tr><td>Skripte</td><td>${HOOKPH.map(([ph, l]) => { const hs = inv.hooks.filter((x) => x.phase === ph); return hs.length ? `<div class="small">${l}: ${hs.map((x) => `<code>${esc(x.name)}</code>${x.state === "unsafe" ? ` <span class="pill rose" title="Gehört nicht root bzw. ist für andere änderbar – wird nicht ausgeführt">unsicher</span>` : ""}`).join(", ")}</div>` : ""; }).join("")}</td></tr>` : ""}
-          ${inv.pve ? `<tr><td>Proxmox</td><td>${esc(pveLabel(inv.pve))}${inv.pve.product === "pve" ? `<div class="t-sub">${inv.pve.cluster ? `Quorum: ${inv.pve.quorate === "yes" ? "ja" : inv.pve.quorate === "no" ? '<span class="bad">nein</span>' : "unbekannt"} · ` : ""}${esc(pveGuests(inv.pve) || "keine Gäste")} laufen${inv.pve.ceph ? " · Ceph" : ""}${inv.pve.pbs ? " · mit Backup Server" : ""}</div>` : ""}
-            <div class="t-sub">${esc(pveTasks(inv.pve) || "keine laufenden Proxmox-Aufgaben")} (Stand letzte Prüfung)</div></td></tr>` : ""}
+          ${inv.pve ? `<tr><td>Proxmox</td><td>${esc(pveLabel(inv.pve))}${inv.pve.product === "pve" ? `<div class="t-sub">${inv.pve.cluster ? `Quorum: ${inv.pve.quorate === "yes" ? "ja" : inv.pve.quorate === "no" ? '<span class="bad">nein</span>' : "unbekannt"} · ` : ""}${inv.pve.unknown ? "Gäste unbekannt" : `${esc(pveGuests(inv.pve) || "keine Gäste")} laufen`}${inv.pve.ceph ? " · Ceph" : ""}${inv.pve.pbs ? " · mit Backup Server" : ""}</div>` : ""}
+            <div class="t-sub">${esc(inv.pve.unknown ? "Proxmox antwortet nicht – Gäste und Aufgaben unbekannt" : pveTasks(inv.pve) || "keine laufenden Proxmox-Aufgaben")} (Stand letzte Prüfung)</div></td></tr>` : ""}
         </table></div>
         <div class="panel"><table class="kv">
           <tr><td>Richtlinie</td><td><a href="/policies" data-go>${esc(g.name || "—")}</a> ${modePill(g.mode)}<div class="t-sub">${g.mode && g.mode !== "off" ? esc(windowText(g)) + (row.next_window ? ` · nächstes Fenster ${esc(fmtNext(row.next_window))}` : "") : "Updates nur von Hand"}</div></td></tr>
@@ -2186,7 +2257,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
     if (ctBtn) {
       const sync = () => { ctBtn.disabled = !ctPick.size || !!row.job; ctBtn.innerHTML = `${icon("download")} Auswahl aktualisieren${ctPick.size ? ` (${ctPick.size})` : ""}`; };
       qsa("[data-ct]", el).forEach((c) => c.onchange = () => { if (c.checked) ctPick.add(c.dataset.ct); else ctPick.delete(c.dataset.ct); sync(); });
-      ctBtn.onclick = () => updateContainers([...ctPick].map((k) => id + k.slice(k.indexOf("|"))), () => { ctPick.clear(); reload(); });
+      ctBtn.onclick = () => updateContainers(d.containers.filter((v) => v.target && ctPick.has(ctKey(v))).map((v) => ({ ...v, host_id: id, host: h.name })), () => { ctPick.clear(); reload(); });
       sync();
     }
     const dx = qs("[data-donex]", el);
@@ -2203,10 +2274,10 @@ PAGES["/hosts/:id"] = async (el, token) => {
     if (rsBtn) rsBtn.onclick = () => restartDialog({ id, name: h.name }, inv, reload);
     const fullBtn = qs("[data-full]", el);
     if (fullBtn) fullBtn.onclick = () => fullUpgradeDialog({ id, name: h.name }, inv, g, reload);
-    qs("[data-reboot]", el).onclick = () => rebootHost({ id, name: h.name, pve: inv.pve }, reload);
+    qs("[data-reboot]", el).onclick = () => rebootHost({ id, name: h.name, pve: inv.pve, os: inv.os }, reload);
     qs("[data-edit]", el).onclick = () => hostDialog(h, r.groups, r.public_key, reload);
     qs("[data-del]", el).onclick = async () => {
-      const agentHint = h.transport === "agent" ? " Auf dem Client selbst danach <code>pk95patch-agent uninstall</code> ausführen, sonst meldet sich der Agent nicht mehr an (sein Zugang ist ungültig)." : "";
+      const agentHint = h.transport === "agent" ? " Deinstalliere danach auch den Agent auf dem Client: <code>pk95patch-agent uninstall</code>. Er läuft sonst weiter, sein Zugang ist aber ungültig." : "";
       if (await confirmDialog({ title: `${h.name} entfernen?`, text: `Zustand, Verlauf und Zugangsdaten des Clients werden gelöscht. Auf dem Client selbst ändert sich nichts.${agentHint}`, button: "Entfernen" })) {
         try { await DEL(`/api/hosts/${enc(id)}`); toast(`${h.name} entfernt.`); go("/hosts"); } catch (e) { toastErr(e); }
       }
@@ -2251,9 +2322,9 @@ PAGES["/hosts/:id"] = async (el, token) => {
     if (token !== pageToken) return;
     draw();
     fetched = !!r.detail.row.job;
-    if (wasJob && !r.detail.row.job) { if (plog) loadLog().catch(() => {}); pkgs = null; if (tab === "packages") { const p = await GET(`/api/hosts/${enc(id)}/packages`); pkgs = p.packages || []; draw(); } }
+    if (wasJob && !r.detail.row.job) { if (plog) loadLog().catch(() => {}); pkgs = null; if (tab === "packages") { const p = await GET(`/api/hosts/${enc(id)}/packages`); pkgs = p.packages || []; if (token === pageToken) draw(); } }
   };
-  const poll = () => { clearTimeout(pageTimer); every(() => (r.detail.row.job || r.detail.row.rebooting ? 3000 : 30000), token, tick); };
+  const poll = () => { every(() => (r.detail.row.job || r.detail.row.rebooting ? 3000 : 30000), token, tick); };
   await syncJob(null);
   draw();
   needLog();
@@ -2403,7 +2474,7 @@ PAGES["/software"] = async (el, token) => {
         <td data-l="Version" class="mono small" title="Paket: ${esc(e.version)}${(e.packages || []).length ? ` (${esc(e.packages.join(", "))})` : ""}">${esc(sw ? e.version || e.upstream : e.upstream || e.version)}${!sw && progs.get(e.id).mixed ? ` ${swPkgs([e])}` : ""}</td>
         <td data-l="Update" class="small">${swUpdate(e, e.kept, e.holds, (t, c) => ` <span class="t-sub inline ${c}">${esc(t)}</span>`)}</td>
         <td data-l="Support" class="nowrap">${sup}</td>
-        <td data-l="Lücken">${e.id === "kernel" ? '<span class="muted small">über Kernel-Updates</span>' : e.category === "Web-Anwendung" ? '<span class="muted small" title="Für WordPress und Nextcloud fragt PK95 Patch keine Schwachstellen-Datenbank ab – maßgeblich sind Version und Support">—</span>' : e.assessed ? vulnBadge(swVulns(e)) : '<span class="muted small">—</span>'}</td></tr>`;
+        <td data-l="Lücken">${e.id === "kernel" ? '<span class="muted small">über Kernel-Updates</span>' : e.category === "Web-Anwendung" ? '<span class="muted small" title="Für WordPress und Nextcloud fragt PK95 Patch keine Schwachstellen-Datenbank ab – maßgeblich sind Version und Support">—</span>' : vulnInfo(swVulns(e), e.assessed)}</td></tr>`;
     };
     // a chosen program: one block per version and package, newest first
     const blocks = (es) => {
@@ -2424,7 +2495,7 @@ PAGES["/software"] = async (el, token) => {
   };
   qsa("[data-sf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.sf; draw(); });
   qs("[data-q]", el).oninput = (e) => { q = e.target.value.trim().toLowerCase(); draw(); };
-  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, async () => { await POST("/api/risk/refresh"); await new Promise((r) => setTimeout(r, 2500)); data = await GET("/api/software"); draw(); }, "Abgleich gestartet – Ergebnisse erscheinen nach und nach.");
+  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, async () => { await POST("/api/risk/refresh"); await new Promise((r) => setTimeout(r, 2500)); data = await GET("/api/software"); if (token === pageToken) draw(); }, "Abgleich gestartet – Ergebnisse erscheinen nach und nach.");
   draw();
   every(60000, token, async () => { data = await GET("/api/software"); if (token === pageToken) draw(); });
 };
@@ -2446,17 +2517,19 @@ function fixedCell(v) {
 PAGES["/vulns"] = async (el, token) => {
   let sev = lsGet("pk95patch-vsev") || "high", fixOnly = lsGet("pk95patch-vfix") !== "0", q = "";
   let data = await GET("/api/vulns");
+  if (!state.ov) await loadOverview().catch(() => {}); // tells which clients the lookup does not cover
   if (token !== pageToken) return;
   const draw = () => {
     const all = data.vulns || [];
     const n = (s) => all.filter((v) => v.severity === s && v.fixed).length;
     const noFix = all.filter((v) => !v.fixed && SRANK[v.severity] >= 4).length;
+    const un = data.online ? ((state.ov || {}).hosts || []).filter(unassessed).map((h) => h.name) : [];
     const list = all.filter((v) => (sev === "all" || SRANK[v.severity] >= (sev === "critical" ? 5 : 4)) && (!fixOnly || v.fixed) &&
       (!q || [v.id, v.summary, v.software, ...(v.hosts || []).map((h) => h.host)].join(" ").toLowerCase().includes(q)));
     qs("[data-stats]", el).innerHTML = `${stat("Kritisch, behebbar", n("critical"), "ein Update schließt sie", n("critical") ? "rp-bad" : "rp-ok")}${stat("Hoch, behebbar", n("high"), "ein Update schließt sie", n("high") ? "rp-bad" : "rp-ok")}
       ${stat("Mittel / niedrig, behebbar", n("medium") + n("low"), `${n("unknown")} unbewertet`, "")}${stat("Kritisch/hoch ohne Fix", noFix, "Distribution hat noch keinen Fix", "")}`;
     qsa("[data-sev]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.sev === sev)));
-    qs("[data-list]", el).innerHTML = !all.length ? `<div class="panel">${empty(data.online ? "Keine bekannten Lücken" : "Abgleich ausgeschaltet", data.online ? "Für die wichtigen Pakete auf deinen Clients sind keine Sicherheitslücken bekannt – oder der Abgleich läuft noch." : "Einschalten unter Einstellungen.", "", "shield")}</div>` :
+    qs("[data-list]", el).innerHTML = (un.length ? `<p class="muted small" style="margin:8px 16px">${plural(un.length, "Client", "Clients")} nicht (vollständig) abgeglichen, hier können Lücken fehlen: ${esc(nameList(un))}.</p>` : "") + (!all.length ? `<div class="panel">${empty(!data.online ? "Abgleich ausgeschaltet" : un.length ? "Noch keine Lücken bekannt" : "Keine bekannten Lücken", data.online ? "Für die wichtigen Pakete auf deinen Clients sind keine Sicherheitslücken bekannt – oder der Abgleich läuft noch." : "Einschalten unter Einstellungen.", "", "shield")}</div>` :
       !list.length ? `<div class="panel">${empty("Keine Treffer", "Filter ändern.", "", "search")}</div>` :
       `<div class="panel flush"><div class="table-wrap"><table class="resp vuln-table"><thead><tr><th>Schwere</th><th>Lücke</th><th>Software</th><th>Betroffene Clients</th><th>Behoben in</th></tr></thead><tbody>
       ${list.slice(0, 500).map((v) => `<tr><td data-l="Schwere">${sevPill(v.severity, v.score)}</td>
@@ -2464,7 +2537,7 @@ PAGES["/vulns"] = async (el, token) => {
         <td data-l="Software" class="small">${esc(v.software)}</td>
         <td data-l="Betroffene Clients" class="small">${(v.hosts || []).map((h) => `<a href="/hosts/${enc(h.host_id)}#vulns" data-go class="host-chip ${h.upgrade && h.fixed ? "fixable" : ""}" title="${esc(h.package)} ${esc(h.version)}${h.fixed ? ` · behoben in ${esc(h.fixed)}` : ""}${h.upgrade ? " · Update verfügbar" : ""}">${esc(h.host)}</a>`).join(" ")}</td>
         <td data-l="Behoben in" class="small">${fixedCell(v)}</td></tr>`).join("")}
-      </tbody></table></div></div><p class="muted small" style="margin:8px 16px">${list.length > 500 ? `Die ersten 500 von ${list.length}. ` : ""}Quelle: OSV.dev (Debian Security Tracker, Ubuntu CVE Tracker, Rocky/Alma-Advisories), Schwere nach CVSS v3, sonst v4. Clients mit grünem Rand haben das behebende Update bereits zur Installation bereit.</p>`;
+      </tbody></table></div></div><p class="muted small" style="margin:8px 16px">${list.length > 500 ? `Die ersten 500 von ${list.length}. ` : ""}Quelle: OSV.dev (Debian Security Tracker, Ubuntu CVE Tracker, Rocky/Alma-Advisories), Schwere nach CVSS v3, sonst v4. Clients mit grünem Rand haben das behebende Update bereits zur Installation bereit.</p>`);
   };
   el.innerHTML = pageHead("Sicherheitslücken", "Bekannte Schwachstellen (CVE) in den wichtigen Paketen aller Clients – eindeutig gezählt, schlimmste zuerst.",
     `<button class="btn gray" type="button" data-refresh>${icon("refresh")} Jetzt abgleichen</button>`) +
@@ -2475,7 +2548,7 @@ PAGES["/vulns"] = async (el, token) => {
   qsa("[data-sev]", el).forEach((b) => b.onclick = () => { sev = b.dataset.sev; lsSet("pk95patch-vsev", sev); draw(); });
   qs("[data-fix]", el).onchange = (e) => { fixOnly = e.target.checked; lsSet("pk95patch-vfix", fixOnly ? "1" : "0"); draw(); };
   qs("[data-q]", el).oninput = (e) => { q = e.target.value.trim().toLowerCase(); draw(); };
-  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, async () => { await POST("/api/risk/refresh"); await new Promise((r) => setTimeout(r, 2500)); data = await GET("/api/vulns"); draw(); }, "Abgleich gestartet.");
+  qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, async () => { await POST("/api/risk/refresh"); await new Promise((r) => setTimeout(r, 2500)); data = await GET("/api/vulns"); if (token === pageToken) draw(); }, "Abgleich gestartet.");
   draw();
   every(60000, token, async () => { data = await GET("/api/vulns"); if (token === pageToken) draw(); });
 };
@@ -2524,15 +2597,15 @@ PAGES["/jobs"] = async (el, token) => {
     more = !!r.more;
     qsa("[data-st]", el).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.st === st)));
     const box = qs("[data-list]", el);
-    box.innerHTML = !list.length ? `<div class="panel">${empty("Keine Aufträge", st === "active" ? "Gerade läuft nichts." : "", "", "list")}</div>` :
+    keepFocus(box, () => { box.innerHTML = !list.length ? `<div class="panel">${empty("Keine Aufträge", st === "active" ? "Gerade läuft nichts." : "", "", "list")}</div>` :
       `<div class="panel flush"><div class="table-wrap"><table class="resp"><thead><tr><th>Zustand</th><th>Auftrag</th><th>Client</th><th>Auslöser</th><th>Zeit</th><th>Dauer</th></tr></thead><tbody>
       ${list.map((j) => `<tr class="dt-row" data-job="${int(j.id)}" style="cursor:pointer"><td data-l="Zustand">${jobPill(j.state)}</td>
-        <td data-l="Auftrag">${icon(KIND_IC[j.kind] || "list", "sm")} <b>${esc(KIND[j.kind] || j.kind)}</b><div class="t-sub">${esc(j.summary || "")}</div></td>
+        <td data-l="Auftrag">${icon(KIND_IC[j.kind] || "list", "sm")} <button class="t-main row-main" type="button" data-job="${int(j.id)}">${esc(KIND[j.kind] || j.kind)}</button><div class="t-sub">${esc(j.summary || "")}</div></td>
         <td data-l="Client"><a href="/hosts/${enc(j.host_id)}#jobs" data-go>${esc(j.host_name)}</a></td>
         <td data-l="Auslöser" class="small">${esc(j.trigger || "")}</td>
         <td data-l="Zeit" class="small nowrap" title="${esc(fmtTime(j.created, true))}">${esc(fmtTime(j.started || j.created, true))}</td>
         <td data-l="Dauer" class="small nowrap">${j.state === "running" ? '<span class="spinner sm"></span>' : esc(fmtDur(j.started, j.ended) || "—")}</td></tr>`).join("")}
-      </tbody></table></div></div>${more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Ältere laden</button></div>` : ""}`;
+      </tbody></table></div></div>${more ? `<div style="text-align:center;margin:12px"><button class="btn gray" type="button" data-more>Ältere laden</button></div>` : ""}`; });
     bindJobs(box, () => load(false));
     const m = qs("[data-more]", box);
     if (m) m.onclick = () => run(m, () => load(true));
@@ -2759,7 +2832,7 @@ PAGES["/agents"] = async (el, token) => {
             <td data-l="Datei" class="mono small">${esc(b.file)}</td><td data-l="Größe" class="num small">${b.available ? esc(fmtBytes(b.size)) : "—"}</td>
             <td data-l="SHA-256">${b.sha256 ? `<span class="mono small" title="${esc(b.sha256)}">${esc(b.sha256.slice(0, 12))}…</span>` : '<span class="muted">—</span>'}</td>
             <td class="act">${state.locked ? "" : b.available ? `<a class="btn gray sm" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download>${icon("download")} Laden</a>` : pill("fehlt", "rose")}</td></tr>`).join("")}</tbody></table></div>
-          <p class="muted small" style="padding:12px 16px 16px;margin:0">Manuell: <code>pk95patch-agent install --server URL --key SCHLÜSSEL --fingerprint SHA256</code> · Entfernen: <code>pk95patch-agent uninstall</code> · Lokal testen: <code>pk95patch-agent scan</code></p></div>
+          <p class="muted small" style="padding:12px 16px 16px;margin:0">Manuell: <code>PK95PATCH_KEY=SCHLÜSSEL pk95patch-agent install --server URL --fingerprint SHA256</code> · Entfernen: <code>pk95patch-agent uninstall</code> · Lokal testen: <code>pk95patch-agent scan</code></p></div>
         <div class="panel"><div class="panel-head"><div class="panel-title">Eigene Skripte vor und nach Updates</div></div>
           <p class="panel-intro" style="padding:0 16px">Skripte, die du auf dem Client ablegst, laufen bei jeder Installation (auch per Richtlinie und im Patchplan) – z. B. um eine Anwendung in den Wartungsmodus zu setzen. PK95 Patch schickt selbst nie Befehle; es führt nur aus, was auf dem Client liegt.</p>
           <table class="kv" style="margin:0 16px 8px">
@@ -2839,9 +2912,14 @@ async function updatePanel(box, alive) {
     const ac = qs('[name="auto_check"]', box);
     if (ac) ac.onchange = () => run(null, async () => { info = await PUT("/api/update", { auto_check: ac.checked }); draw(); }, "Gespeichert.");
     const ai = qs('[name="auto_install"]', box), at = qs('[name="auto_start"]', box);
-    if (ai) ai.onchange = at.onchange = () => run(null, async () => {
-      try { info = await PUT("/api/update", { auto_install: ai.checked, auto_start: at.value }); } finally { draw(); }
+    if (ai) ai.onchange = () => run(null, async () => {
+      try { info = await PUT("/api/update", { auto_install: ai.checked, auto_start: at.value || info.auto_start }); } finally { draw(); }
     }, "Gespeichert.");
+    // the time is saved when the field is left: "change" comes with every digit, and redrawing would take the focus
+    if (at) at.onblur = () => {
+      if (!at.value) at.value = info.auto_start;
+      if (at.value !== info.auto_start) run(null, async () => { try { info = await PUT("/api/update", { auto_start: at.value }); } finally { at.value = info.auto_start; } }, "Gespeichert.");
+    };
   };
   const poll = () => {
     if (polling) return;
@@ -2965,7 +3043,7 @@ SET_PAGES.system = async (box, r) => {
       <tr><td>Rechner</td><td>${esc(sys.hostname)}</td></tr>
       <tr><td>Datenverzeichnis</td><td class="mono small">${esc(sys.data_dir)}</td></tr>
       <tr><td>Zeitzone</td><td>${esc(sys.time_zone)} <span class="muted small">– Wartungsfenster gelten in dieser Zeit (Umgebungsvariable TZ)</span></td></tr>
-      <tr><td>HTTPS</td><td>${sys.tls ? `aktiv<div class="t-sub mono">${esc(sys.fingerprint)}</div>` : "aus (hinter Reverse-Proxy)"}</td></tr>
+      <tr><td>HTTPS</td><td>${sys.tls ? `aktiv<div class="t-sub mono">${esc(sys.fingerprint)}</div>${sys.cert_untrusted ? callout("yellow", "Eigenes Zertifikat ohne Vertrauen", "Dieser Server vertraut dem Zertifikat nicht (unbekannte CA, fehlende Zwischenzertifikate oder abgelaufen). Neue Agents merken sich deshalb genau dieses Zertifikat und verlieren nach dessen Erneuerung den Kontakt. Die CA auf Server und Clients hinterlegen, den Server neu starten und erst dann Agents installieren.") : ""}` : "aus (hinter Reverse-Proxy)"}</td></tr>
       <tr><td>SSH-Schlüssel</td><td><span class="mono small">${esc(r.key_fingerprint || "in der Demo nicht sichtbar")}</span><div class="t-sub">Datei ssh_ed25519 im Datenverzeichnis</div></td></tr>
     </table></div></div>`;
 };

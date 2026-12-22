@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"pk95patch/internal/model"
@@ -68,18 +67,109 @@ func (n NotifySettings) Wants(kind string) bool {
 
 func channelsOn(s notify.Settings) bool { return s.MailEnabled || s.HookEnabled || s.TelegramEnabled }
 
+// channels lists the channels that are on, by their names in notify.Only.
+func channels(s notify.Settings) []string {
+	var out []string
+	for _, ch := range []struct {
+		name string
+		on   bool
+	}{{"mail", s.MailEnabled}, {"telegram", s.TelegramEnabled}, {"hook", s.HookEnabled}} {
+		if ch.on {
+			out = append(out, ch.name)
+		}
+	}
+	return out
+}
+
+var channelLabel = map[string]string{"mail": "E-Mail", "telegram": "Telegram", "hook": "Webhook"}
+
 // alerter batches notifications: everything within flushEvery goes out as one message.
 type alerter struct {
-	mu     sync.Mutex
-	queue  []notify.Message
-	failed atomic.Bool
-	wg     sync.WaitGroup
+	mu    sync.Mutex
+	queue []notify.Message
+	out   map[string]*outbound // per channel
+	// mailed: scheduled reports that went out ("name|key|channel"), also when the note in the
+	// database failed – never send one every 30 seconds
+	mailed  map[string]bool
+	started int64 // first check for silent agents (unix), see justStarted
+	wg      sync.WaitGroup
+}
+
+// outbound is one channel: what waits for it and when it may be tried again after a failure.
+type outbound struct {
+	wait  []notify.Message
+	fails int
+	next  time.Time
+	busy  bool
 }
 
 const (
 	flushEvery    = 30 * time.Second
 	notifyTimeout = 60 * time.Second
+	// notifications that cannot be delivered are given up after keepWaiting or beyond maxWaiting
+	// per channel (the events stay in the log)
+	keepWaiting = 24 * time.Hour
+	maxWaiting  = 200
 )
+
+// retryAfter is the pause of a channel after its n-th failure in a row: 1, 5, 15, then 30
+// minutes; after about a day without success 6 hours (a wrong password must not lock an account).
+func retryAfter(n int) time.Duration {
+	switch {
+	case n <= 1:
+		return time.Minute
+	case n == 2:
+		return 5 * time.Minute
+	case n == 3:
+		return 15 * time.Minute
+	case n <= 50:
+		return 30 * time.Minute
+	}
+	return 6 * time.Hour
+}
+
+// claim reserves a channel for one delivery (false: busy or pausing). alerts.mu is held.
+func (a *alerter) claim(ch string, now time.Time) bool {
+	o := a.channel(ch)
+	if o.busy || now.Before(o.next) {
+		return false
+	}
+	o.busy = true
+	return true
+}
+
+func (a *alerter) channel(ch string) *outbound {
+	if a.out == nil {
+		a.out = map[string]*outbound{}
+	}
+	if a.out[ch] == nil {
+		a.out[ch] = &outbound{}
+	}
+	return a.out[ch]
+}
+
+// settle ends a delivery on a claimed channel; after a failure msgs wait for the next try. The
+// first failure becomes an event (not notified, it would fail too), further ones are only logged
+// until a delivery succeeds again.
+func (c *Core) settle(ch string, err error, msgs []notify.Message) {
+	c.alerts.mu.Lock()
+	o := c.alerts.channel(ch)
+	o.busy = false
+	if err == nil {
+		o.fails, o.next = 0, time.Time{}
+		c.alerts.mu.Unlock()
+		return
+	}
+	o.fails++
+	first := o.fails == 1
+	o.next = c.now().Add(retryAfter(o.fails))
+	o.wait = append(msgs, o.wait...)
+	c.alerts.mu.Unlock()
+	log.Printf("notify: %v", err)
+	if first {
+		c.Event("warning", "Benachrichtigung", "Benachrichtigung fehlgeschlagen", err.Error()+"\nPK95 Patch versucht es weiter.")
+	}
+}
 
 // Alert writes an event and, when its kind is wanted and a channel is on, queues a
 // notification.
@@ -106,20 +196,53 @@ func (c *Core) message(severity, source, title, body string, d *notify.Details) 
 
 var sevRank = map[string]int{"info": 0, "warning": 1, "critical": 2}
 
-// flushAlerts sends the queued notifications: one as it is, several combined into one.
+// flushAlerts sends what is queued over every channel: one notification as it is, several combined
+// into one. A channel that fails keeps its notifications and tries again later (retryAfter).
 func (c *Core) flushAlerts() {
+	ns, now := c.Settings().Notify.Settings, c.now()
+	on := channels(ns)
+	batches, dropped := map[string][]notify.Message{}, map[string]int{}
 	c.alerts.mu.Lock()
 	q := c.alerts.queue
 	c.alerts.queue = nil
+	for ch, o := range c.alerts.out {
+		if !slices.Contains(on, ch) {
+			o.wait = nil // switched off meanwhile
+		}
+	}
+	for _, ch := range on {
+		o := c.alerts.channel(ch)
+		o.wait = append(o.wait, q...)
+		n := len(o.wait)
+		o.wait = slices.DeleteFunc(o.wait, func(m notify.Message) bool { return now.Sub(m.Time) > keepWaiting })
+		if len(o.wait) > maxWaiting {
+			o.wait = slices.Clone(o.wait[len(o.wait)-maxWaiting:])
+		}
+		if n -= len(o.wait); n > 0 {
+			dropped[ch] = n
+		}
+		if len(o.wait) > 0 && c.alerts.claim(ch, now) {
+			batches[ch], o.wait = o.wait, nil
+		}
+	}
+	c.alerts.wg.Add(len(batches))
 	c.alerts.mu.Unlock()
-	if len(q) == 0 {
-		return
+	for _, ch := range on {
+		if n := dropped[ch]; n > 0 {
+			c.Event("warning", "Benachrichtigung", plural(n, "Benachrichtigung", "Benachrichtigungen")+" nicht zugestellt",
+				channelLabel[ch]+" war zu lange nicht erreichbar. Die Ereignisse stehen im Protokoll.")
+		}
 	}
-	m := q[0]
-	if len(q) > 1 {
-		m = c.combine(q)
+	for ch, msgs := range batches {
+		go func() {
+			defer c.alerts.wg.Done()
+			m := msgs[0]
+			if len(msgs) > 1 {
+				m = c.combine(msgs)
+			}
+			c.settle(ch, c.sendOn(ns, ch, m), msgs)
+		}()
 	}
-	c.deliver(c.Settings().Notify.Settings, m)
 }
 
 // combine turns several notifications into one with a table of them.
@@ -157,24 +280,124 @@ func (c *Core) Send(ctx context.Context, ns notify.Settings, m notify.Message) e
 	return notify.Send(ctx, ns, m)
 }
 
-// deliver sends m in the background. The first failure becomes an event (not notified, it
-// would fail too); further ones are only logged until a delivery succeeds again.
+// sendOn sends m over one channel.
+func (c *Core) sendOn(ns notify.Settings, ch string, m notify.Message) error {
+	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+	defer cancel()
+	return c.Send(ctx, notify.Only(ns, ch), m)
+}
+
+// deliver sends m once over all channels in the background (sent by hand: no second try).
 func (c *Core) deliver(ns notify.Settings, m notify.Message) {
 	c.alerts.wg.Add(1)
 	go func() {
 		defer c.alerts.wg.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
 		defer cancel()
-		err := c.Send(ctx, ns, m)
-		if err == nil {
-			c.alerts.failed.Store(false)
-			return
-		}
-		log.Printf("notify: %v", err)
-		if c.alerts.failed.CompareAndSwap(false, true) {
+		if err := c.Send(ctx, ns, m); err != nil {
+			log.Printf("notify: %v", err)
 			c.Event("warning", "Benachrichtigung", "Benachrichtigung fehlgeschlagen", err.Error())
 		}
 	}()
+}
+
+// ---- scheduled reports ----
+
+// mailing notes which channels already have a scheduled report. It lives in the settings
+// ("digest_sent", "report_sent"): a restart neither repeats a report nor loses it.
+type mailing struct {
+	Key   string   `json:"key"`   // day or month the report is about
+	Since int64    `json:"since"` // start of the period (daily and weekly report)
+	Sent  []string `json:"sent"`  // channels
+	Done  bool     `json:"done"`
+}
+
+// reportsFrom tells since when the reports are switched on ("reports_from"): what was due before
+// is not made up for.
+type reportsFrom struct {
+	Digest int64 `json:"digest"`
+	Report int64 `json:"report"`
+}
+
+func (c *Core) reportsFrom(now time.Time) reportsFrom {
+	var f reportsFrom
+	_ = c.St.GetSetting("reports_from", &f)
+	if f.Digest == 0 && f.Report == 0 { // set up by an older version
+		f.Digest, f.Report = hourOf(now).Unix(), hourOf(now).Unix()
+		if err := c.St.SetSetting("reports_from", f); err != nil {
+			log.Printf("reports: %v", err)
+		}
+	}
+	return f
+}
+
+func hourOf(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), 0, 0, 0, t.Location())
+}
+
+// sendMailing sends a scheduled report over every channel that does not have it yet. sent runs once,
+// after the first channel, finished after the last one.
+func (c *Core) sendMailing(name string, ml mailing, ns notify.Settings, build func() (notify.Message, error), sent, finished func()) {
+	var m *notify.Message
+	on := channels(ns)
+	if !slices.ContainsFunc(on, func(ch string) bool { return !slices.Contains(ml.Sent, ch) }) {
+		finished() // the channel that was missing has been switched off
+		return
+	}
+	for _, ch := range on {
+		id := name + "|" + ml.Key + "|" + ch
+		c.alerts.mu.Lock()
+		ok := !slices.Contains(ml.Sent, ch) && !c.alerts.mailed[id] && c.alerts.claim(ch, c.now())
+		if ok {
+			c.alerts.wg.Add(1)
+		}
+		c.alerts.mu.Unlock()
+		if !ok {
+			continue
+		}
+		if m == nil {
+			b, err := build()
+			if err != nil {
+				c.alerts.wg.Done()
+				c.settle(ch, err, nil)
+				return
+			}
+			m = &b
+		}
+		go func(m notify.Message) {
+			defer c.alerts.wg.Done()
+			err := c.sendOn(ns, ch, m)
+			if err == nil {
+				c.noteMailing(name, id, ch, ml, on, sent, finished)
+			}
+			c.settle(ch, err, nil)
+		}(*m)
+	}
+}
+
+func (c *Core) noteMailing(name, id, ch string, ml mailing, on []string, sent, finished func()) {
+	c.alerts.mu.Lock()
+	defer c.alerts.mu.Unlock()
+	if c.alerts.mailed == nil {
+		c.alerts.mailed = map[string]bool{}
+	}
+	c.alerts.mailed[id] = true
+	var cur mailing
+	_ = c.St.GetSetting(name, &cur)
+	if cur.Key != ml.Key {
+		cur = ml
+	}
+	cur.Sent = append(cur.Sent, ch)
+	cur.Done = !slices.ContainsFunc(on, func(x string) bool { return !slices.Contains(cur.Sent, x) })
+	if err := c.St.SetSetting(name, cur); err != nil {
+		log.Printf("%s: %v", name, err)
+	}
+	if len(cur.Sent) == 1 {
+		sent()
+	}
+	if cur.Done {
+		finished()
+	}
 }
 
 // alertLoop flushes the queue and sends the report until ctx is done.
@@ -223,10 +446,27 @@ func (c *Core) SaveNotify(n NotifySettings) (map[string]string, error) {
 		return errs, nil
 	}
 	n.MinSeverity = "info" // the kinds decide
+	// reports start with their next date: switching one on must not send the one before
+	now := c.now()
+	from, on := c.reportsFrom(now), channelsOn(old.Settings)
+	if !on || old.Digest != n.Digest || old.DigestHour != n.DigestHour {
+		from.Digest = hourOf(now).Unix()
+	}
+	if !on || !old.Report {
+		from.Report = hourOf(now).Unix()
+	}
+	if err := c.St.SetSetting("reports_from", from); err != nil {
+		return nil, err
+	}
 	c.mu.Lock()
 	c.settings.Notify = n
 	s := c.settings
 	c.mu.Unlock()
+	c.alerts.mu.Lock()
+	for _, o := range c.alerts.out {
+		o.fails, o.next = 0, time.Time{} // perhaps repaired: try at once
+	}
+	c.alerts.mu.Unlock()
 	return nil, c.St.SetSetting("settings", s)
 }
 
@@ -317,15 +557,28 @@ func (c *Core) TestNotify(ctx context.Context, s notify.Settings) error {
 
 // ---- agents offline ----
 
+// justStarted reports whether the server has been running for less than 10 minutes. Its own downtime
+// is not the agents' silence: they get the same 10 minutes to come back.
+func (c *Core) justStarted(now time.Time) bool {
+	c.alerts.mu.Lock()
+	defer c.alerts.mu.Unlock()
+	return c.alerts.started > 0 && now.Unix()-c.alerts.started <= 600
+}
+
 // checkOffline notifies when an agent stops polling and when it is back (tick).
 func (c *Core) checkOffline(h model.Host, st HostState, now time.Time) {
 	if h.Transport != model.TransportAgent || h.Disabled {
 		return
 	}
+	c.alerts.mu.Lock()
+	if c.alerts.started == 0 { // the scheduler looks right after the start
+		c.alerts.started = now.Unix()
+	}
+	c.alerts.mu.Unlock()
 	seen := c.lastSeen(h)
 	off := seen > 0 && now.Unix()-seen > 600
 	switch {
-	case off && !st.OfflineAlerted:
+	case off && !st.OfflineAlerted && !c.justStarted(now):
 		c.updateState(h.ID, func(s *HostState) { s.OfflineAlerted = true })
 		c.Alert("agent_offline", "critical", h.Name, "Agent ohne Kontakt",
 			"Letzter Kontakt "+time.Unix(seen, 0).Format("02.01.2006 15:04")+". Läuft der Client und der Dienst pk95patch-agent?")
@@ -337,64 +590,101 @@ func (c *Core) checkOffline(h model.Host, st HostState, now time.Time) {
 
 // ---- report ----
 
-// maybeDigest sends the daily or weekly report once at its hour.
+// maybeDigest sends the daily or weekly report at its hour, or later that day when the server or
+// the channel was not available.
 func (c *Core) maybeDigest() {
 	n := c.Settings().Notify
 	if n.Digest != "daily" && n.Digest != "weekly" || !channelsOn(n.Settings) {
 		return
 	}
 	now := c.now()
-	if now.Hour() != n.DigestHour || (n.Digest == "weekly" && now.Weekday() != time.Monday) {
+	due := time.Date(now.Year(), now.Month(), now.Day(), n.DigestHour, 0, 0, 0, now.Location())
+	if now.Before(due) || c.justStarted(now) || // the agents are not all back yet
+		due.Unix() < c.reportsFrom(now).Digest || n.Digest == "weekly" && now.Weekday() != time.Monday {
 		return
 	}
+	var ml mailing
 	var last int64
+	_ = c.St.GetSetting("digest_sent", &ml)
 	_ = c.St.GetSetting("digest_last", &last)
-	if last > 0 && now.Sub(time.Unix(last, 0)) < 20*time.Hour {
-		return
-	}
-	if err := c.St.SetSetting("digest_last", now.Unix()); err != nil {
-		log.Printf("digest: %v", err)
-		return
-	}
 	days := 1
 	if n.Digest == "weekly" {
 		days = 7
 	}
-	c.deliver(n.Settings, c.Digest(days))
+	if key := now.Format("2006-01-02"); ml.Key != key {
+		if time.Unix(last, 0).In(now.Location()).Format("2006-01-02") == key {
+			return // sent by an older version
+		}
+		// go on where the last report ended, so that no job falls between two reports
+		ml = mailing{Key: key, Since: now.AddDate(0, 0, -days).Unix()}
+		if last > now.AddDate(0, 0, -2*days).Unix() {
+			ml.Since = last
+		}
+	}
+	if ml.Done {
+		return
+	}
+	c.sendMailing("digest_sent", ml, n.Settings, func() (notify.Message, error) { return c.digest(days, ml.Since, now.Unix()), nil },
+		func() {
+			if err := c.St.SetSetting("digest_last", now.Unix()); err != nil {
+				log.Printf("digest: %v", err)
+			}
+		}, func() {})
 }
 
 // Digest builds the report over the last days: what needs attention and what was done.
 func (c *Core) Digest(days int) notify.Message {
+	return c.digest(days, c.now().AddDate(0, 0, -days).Unix(), c.now().Unix()+1)
+}
+
+// digest counts the jobs that ended in [since, to).
+func (c *Core) digest(days int, since, to int64) notify.Message {
 	o := c.Overview()
 	t := o.Totals
-	since := c.now().Add(-time.Duration(days) * 24 * time.Hour).Unix()
-	jobs, _ := c.St.JobsCreated(since, c.now().Unix()+1, []string{model.JobUpgrade, model.JobReboot})
-	var okN, failN, pkgs, reboots int
+	jobs, err := c.St.JobsEnded(since, to, []string{model.JobUpgrade, model.JobReboot, model.JobRelease, model.JobDocker, model.JobApp})
+	if err != nil {
+		log.Printf("digest: %v", err)
+	}
+	var okN, failN, pkgs, reboots, others int
 	for _, j := range jobs {
 		switch {
 		case j.State == model.JobFailed:
 			failN++
-		case j.State == model.JobOK && j.Kind == model.JobUpgrade:
+		case j.State != model.JobOK:
+		case j.Kind == model.JobUpgrade || j.Kind == model.JobRelease:
 			okN++
 			pkgs += len(j.Changes)
-		case j.State == model.JobOK && j.Kind == model.JobReboot:
+		case j.Kind == model.JobReboot:
 			reboots++
+		default:
+			others++
 		}
+	}
+	done := fmt.Sprintf("%d erfolgreich, %d fehlgeschlagen, %d Pakete, %d Neustarts", okN, failN, pkgs, reboots)
+	if others > 0 {
+		done += fmt.Sprintf(", %d× Container oder Web-Anwendungen", others)
+	}
+	vulns := fmt.Sprint(t.Vulns.Critical + t.Vulns.High)
+	if t.Unassessed > 0 {
+		vulns += fmt.Sprintf(" (%s nicht vollständig abgeglichen)", plural(t.Unassessed, "Client", "Clients"))
 	}
 	period := "24 Stunden"
 	word := "Tagesbericht"
 	if days > 1 {
 		period, word = fmt.Sprintf("%d Tage", days), "Wochenbericht"
 	}
+	if from := time.Unix(since, 0).In(c.now().Location()); c.now().Sub(from) > time.Duration(days)*24*time.Hour+2*time.Hour {
+		period = "seit " + from.Format("02.01. 15:04") // the report before did not go out
+	}
 	d := &notify.Details{RowsTitle: "Clients mit Handlungsbedarf", CountWords: [3]string{"in Ordnung", "Handlungsbedarf", "Fehler"},
 		Facts: []notify.Fact{
 			{Label: "Clients", Value: fmt.Sprint(t.Hosts)},
 			{Label: "Mit Sicherheitsupdates", Value: fmt.Sprintf("%d (%d Pakete)", t.Security, t.SecPkgs)},
 			{Label: "Neustart erforderlich", Value: fmt.Sprint(t.Reboot)},
-			{Label: "Kritische/hohe Lücken, behebbar", Value: fmt.Sprint(t.Vulns.Critical + t.Vulns.High)},
+			{Label: "Kritische/hohe Lücken, behebbar", Value: vulns},
 			{Label: "Ohne Support", Value: fmt.Sprint(t.EOL)},
 			{Label: "Fehler / offline", Value: fmt.Sprint(t.Errors)},
-			{Label: "Installationen (" + period + ")", Value: fmt.Sprintf("%d erfolgreich, %d fehlgeschlagen, %d Pakete, %d Neustarts", okN, failN, pkgs, reboots)},
+			{Label: "Installationen (" + period + ")", Value: done},
 		}, Link: "/hosts"}
 	status := "ok"
 	for _, h := range o.Hosts {
@@ -403,11 +693,11 @@ func (c *Core) Digest(days int) notify.Message {
 		}
 		var info []string
 		st := "ok"
-		switch h.State {
-		case StateError, StateOffline:
+		switch {
+		case h.failing():
 			st = "error"
 			info = append(info, firstNonEmpty(h.LastError, "nicht erreichbar"))
-		case StateEOL:
+		case h.State == StateEOL:
 			st = "error"
 			info = append(info, "Betriebssystem ohne Support")
 		}
@@ -434,7 +724,7 @@ func (c *Core) Digest(days int) notify.Message {
 	if len(d.Rows) > 0 {
 		title = fmt.Sprintf("%s: %s mit Handlungsbedarf", word, plural(len(d.Rows), "Client", "Clients"))
 	}
-	body := fmt.Sprintf("%d Clients, %d mit Sicherheitsupdates, %d Neustart nötig, %d Fehler/offline. Letzte %s: %d Installationen erfolgreich, %d fehlgeschlagen.",
+	body := fmt.Sprintf("%d Clients, %d mit Sicherheitsupdates, %d Neustart nötig, %d Fehler/offline. Installationen (%s): %d erfolgreich, %d fehlgeschlagen.",
 		t.Hosts, t.Security, t.Reboot, t.Errors, period, okN, failN)
 	sev := map[string]string{"ok": "info", "warning": "warning", "error": "critical"}[status]
 	return c.message(sev, "PK95 Patch", title, body, d)

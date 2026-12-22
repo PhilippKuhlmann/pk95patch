@@ -54,6 +54,15 @@ func (h *Helper) Run(ctx context.Context) error {
 	if rerr := data.Remove(requestFile); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 		return rerr // it would start the helper again and again
 	}
+	// taken back before anything else for the same reason: a killed update gets one new start by itself
+	if merr := os.Remove(filepath.Join(StateDir, unfinished)); merr != nil && !errors.Is(merr, os.ErrNotExist) {
+		return merr
+	}
+	if s, ok := LastStatus(); ok && s.State == Running {
+		if rerr := h.resume(ctx, data, s); rerr != nil {
+			return rerr // the version has changed under this program: a request has to come again
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -64,8 +73,35 @@ func (h *Helper) Run(ctx context.Context) error {
 		return fmt.Errorf("request for %q dropped (age %s)", r.Version, age.Round(time.Second))
 	}
 	h.client = Client{Version: h.Version}
-	h.status = Status{State: Running, From: h.Version, Version: r.Version, Started: time.Now().Unix()}
+	h.status = Status{State: Running, From: h.Version, Version: r.Version, Started: time.Now().Unix(), Beats: true}
+	stop := beat()
 	err = h.install(ctx, data, r.Version)
+	stop()
+	h.finish(err)
+	return err
+}
+
+// beat shows the server that the helper is alive until the returned function is called.
+func beat() (stop func()) {
+	done, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		t := time.NewTicker(beatEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-t.C:
+				_ = os.Chtimes(filepath.Join(StateDir, statusFile), now, now)
+			}
+		}
+	}()
+	return func() { close(done); <-ended }
+}
+
+// finish writes the result.
+func (h *Helper) finish(err error) {
 	h.status.State, h.status.Step, h.status.Finished = Done, "", time.Now().Unix()
 	if err != nil {
 		h.status.State, h.status.Error = Failed, err.Error()
@@ -73,7 +109,50 @@ func (h *Helper) Run(ctx context.Context) error {
 	if werr := writeJSON(filepath.Join(StateDir, statusFile), h.status); werr != nil {
 		log.Printf("status: %v", werr)
 	}
-	return err
+	_ = os.Remove(filepath.Join(StateDir, unfinished))
+}
+
+// resume ends an update whose helper was killed (power loss, time limit). Before the step "restart"
+// nothing was changed. After it, the new version stays when all files are in place and it runs;
+// otherwise the previous one comes back. An error means that the installation was touched.
+func (h *Helper) resume(ctx context.Context, data *os.Root, s Status) error {
+	if err := onlyRoot(h.Exe, filepath.Dir(h.Exe), h.AgentDir, StateDir); err != nil {
+		return err
+	}
+	log.Printf("update %s → %s was interrupted (%s)", s.From, s.Version, s.Step)
+	h.status = s
+	h.status.Beats = true
+	files := h.files()
+	err := errors.New("das Update wurde unterbrochen")
+	var touched error
+	// any other version was installed by hand since: it stays
+	if s.Step == stepRestart && (h.Version == s.From || h.Version == s.Version) {
+		if werr := h.step(stepRestart); werr != nil { // the server waits while this runs
+			return werr
+		}
+		stop := beat()
+		whole := h.Version == s.Version // the server program is swapped last
+		for _, f := range files {
+			if _, serr := os.Lstat(f.fresh()); serr == nil {
+				whole = false
+			}
+		}
+		if whole {
+			err = h.startAndWait(ctx, data, s.Version)
+		}
+		if err != nil {
+			err = h.takeBack(ctx, data, files, err)
+			touched = err
+		}
+		stop()
+	}
+	for _, f := range files {
+		os.Remove(f.fresh())
+		os.Remove(f.old())
+	}
+	os.RemoveAll(filepath.Join(StateDir, "staging"))
+	h.finish(err)
+	return touched
 }
 
 func (h *Helper) step(s string) error {
@@ -85,6 +164,23 @@ func (h *Helper) step(s string) error {
 // swap is one file to replace: staged (new) → target, previous copy for the way back.
 type swap struct{ staged, target, previous string }
 
+func (f swap) fresh() string { return f.target + ".pk95new" } // the new file next to its target
+func (f swap) old() string   { return f.target + ".pk95old" } // the previous one on its way back
+
+// stepRestart: from here on the files change; the copies of the previous version are complete.
+const stepRestart = "restart"
+
+// files lists what an update swaps, the server program last. The agents check the release
+// themselves: its signed description goes next to their files.
+func (h *Helper) files() []swap {
+	stage, prev, server := filepath.Join(StateDir, "staging"), filepath.Join(StateDir, "previous"), ServerFile(runtime.GOOS, runtime.GOARCH)
+	files := []swap{}
+	for _, name := range append(AgentFiles(), ManifestFile, SigFile) {
+		files = append(files, swap{filepath.Join(stage, name), filepath.Join(h.AgentDir, name), filepath.Join(prev, name)})
+	}
+	return append(files, swap{filepath.Join(stage, server), h.Exe, filepath.Join(prev, "pk95patch")})
+}
+
 func (h *Helper) install(ctx context.Context, data *os.Root, version string) error {
 	if !Newer(version, h.Version) {
 		return fmt.Errorf("installiert ist %s, die Version %s ist nicht neuer", h.Version, version)
@@ -93,6 +189,9 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 		return err
 	}
 	if err := h.step("download"); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(StateDir, unfinished), nil, 0o644); err != nil {
 		return err
 	}
 	m, err := h.client.Release(ctx, version)
@@ -110,22 +209,14 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 	}
 	defer os.RemoveAll(stage)
 	server := ServerFile(runtime.GOOS, runtime.GOARCH)
-	files := []swap{}
-	for _, name := range AgentFiles() {
-		files = append(files, swap{filepath.Join(stage, name), filepath.Join(h.AgentDir, name), filepath.Join(prev, name)})
-	}
-	files = append(files, swap{filepath.Join(stage, server), h.Exe, filepath.Join(prev, "pk95patch")})
-	for _, f := range files {
-		if err := h.client.Download(ctx, m, filepath.Base(f.staged), f.staged); err != nil {
+	files := h.files()
+	for _, name := range append(AgentFiles(), server) {
+		if err := h.client.Download(ctx, m, name, filepath.Join(stage, name)); err != nil {
 			return err
 		}
 	}
-	// the agents check the release themselves: its signed description goes next to their files
 	if err := m.Save(stage); err != nil {
 		return err
-	}
-	for _, name := range []string{ManifestFile, SigFile} {
-		files = append(files, swap{filepath.Join(stage, name), filepath.Join(h.AgentDir, name), filepath.Join(prev, name)})
 	}
 	if err := h.step("verify"); err != nil {
 		return err
@@ -137,22 +228,25 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 		return fmt.Errorf("das neue Programm startet auf diesem System nicht (Probelauf: %.80q)", out)
 	}
 	// Everything that can fail for lack of space happens before the server stops.
-	fresh := func(f swap) string { return f.target + ".pk95new" }
 	defer func() {
 		for _, f := range files {
-			os.Remove(fresh(f))
+			os.Remove(f.fresh())
 		}
 	}()
 	for _, f := range files {
 		if err := copyFile(f.target, f.previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("bisherige Version sichern: %w", err)
 		}
-		os.Remove(fresh(f))
-		if err := copyFile(f.staged, fresh(f)); err != nil {
+		os.Remove(f.fresh())
+		if err := copyFile(f.staged, f.fresh()); err != nil {
 			return fmt.Errorf("neue Version ablegen: %w", err)
 		}
 	}
-	if err := h.step("restart"); err != nil {
+	if d, err := os.Open(prev); err == nil { // the names too must survive a power loss
+		_ = d.Sync()
+		d.Close()
+	}
+	if err := h.step(stepRestart); err != nil {
 		return err
 	}
 	if _, err := systemctl("stop", h.Service); err != nil {
@@ -161,7 +255,7 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 	}
 	err = nil
 	for _, f := range files {
-		if err = os.Rename(fresh(f), f.target); err != nil {
+		if err = os.Rename(f.fresh(), f.target); err != nil {
 			break
 		}
 	}
@@ -171,7 +265,17 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 	if err == nil {
 		return nil
 	}
-	log.Printf("update failed, restoring %s: %v", h.Version, err)
+	return h.takeBack(ctx, data, files, err)
+}
+
+// takeBack puts the previous version back after the failure err, which it returns.
+func (h *Helper) takeBack(ctx context.Context, data *os.Root, files []swap, err error) error {
+	log.Printf("update failed, restoring %s: %v", h.status.From, err)
+	// a file without a copy was not there before – but the server program always was
+	if _, serr := os.Lstat(files[len(files)-1].previous); serr != nil {
+		_, _ = systemctl("start", h.Service)
+		return fmt.Errorf("%w; die Kopie der bisherigen Version fehlt", err)
+	}
 	_, _ = systemctl("stop", h.Service)
 	if rerr := restore(files); rerr != nil {
 		_, _ = systemctl("start", h.Service)
@@ -179,7 +283,7 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 	}
 	_, _ = systemctl("reset-failed", h.Service) // the start limit of the broken version
 	if serr := h.startAndWait(context.WithoutCancel(ctx), data, ""); serr != nil {
-		return fmt.Errorf("%w; auch die zurückgeholte Version %s startet nicht: %v", err, h.Version, serr)
+		return fmt.Errorf("%w; auch die zurückgeholte Version %s startet nicht: %v", err, h.status.From, serr)
 	}
 	h.status.Restored = true
 	return err
@@ -212,7 +316,7 @@ func (h *Helper) startAndWait(ctx context.Context, data *os.Root, version string
 
 func restore(files []swap) error {
 	for _, f := range files {
-		tmp := f.target + ".pk95old"
+		tmp := f.old()
 		os.Remove(tmp)
 		err := copyFile(f.previous, tmp)
 		if errors.Is(err, os.ErrNotExist) { // was not there before

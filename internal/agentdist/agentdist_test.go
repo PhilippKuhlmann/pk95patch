@@ -34,7 +34,7 @@ func TestWindowsInstaller(t *testing.T) {
 		if !strings.Contains(cmd, "-Sha256Amd64 "+strings.Repeat("b", 64)) || strings.Contains(cmd, "Arm64") || !strings.Contains(cmd, "/agent/install.ps1") {
 			t.Errorf("command = %s", cmd)
 		}
-		if (p.Fingerprint != "") != strings.Contains(cmd, "ServerCertificateValidationCallback") {
+		if (p.Fingerprint != "") != strings.Contains(cmd, "[PK95Pin]::For('"+strings.ToUpper(strings.ReplaceAll(p.Fingerprint, ":", ""))+"')") {
 			t.Errorf("pinning: %s", cmd)
 		}
 		pwshParse(t, cmd)

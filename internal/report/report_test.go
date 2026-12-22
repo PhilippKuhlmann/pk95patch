@@ -122,3 +122,13 @@ func TestTextHelpers(t *testing.T) {
 		t.Errorf("escape = %q", got)
 	}
 }
+
+// Clients whose vulnerabilities nobody looked up are not reported as free of them.
+func TestRenderUnassessed(t *testing.T) {
+	d := sample(3)
+	d.Critical, d.High, d.Unassessed, d.Servers[0].Unassessed = 0, 0, 1, true
+	_, text := checkPDF(t, Render(d))
+	if !strings.Contains(text, "k. A.") || !strings.Contains(text, "1 nicht abgeglichen") {
+		t.Error("clients without a lookup are not marked")
+	}
+}

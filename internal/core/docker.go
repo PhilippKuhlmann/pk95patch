@@ -34,7 +34,15 @@ type ImageCheck struct {
 	Auth   bool   `json:"auth,omitempty"` // private registry
 }
 
-const ttlRegistry = 6 * time.Hour
+const (
+	ttlRegistry = 6 * time.Hour
+	// ttlRegistryDown: a registry that gave no answer is left alone for this time.
+	ttlRegistryDown = 10 * time.Minute
+)
+
+// registryBudget bounds the lookups for one host: one worker assesses all hosts, and the names of
+// the registries come from the clients. What is left follows next time.
+var registryBudget = 2 * time.Minute
 
 // dockerExclRe: the part after "docker:" of a container exclusion (project/service or image).
 var dockerExclRe = regexp.MustCompile(`^[A-Za-z0-9*][A-Za-z0-9._*/:@-]{0,199}$`)
@@ -54,6 +62,8 @@ func PkgExcludes(ex []string) []string {
 func (c *Core) checkImages(ctx context.Context, cts []hostscript.Container) []ImageCheck {
 	var out []ImageCheck
 	seen := map[string]bool{}
+	ctx, cancel := context.WithTimeout(ctx, registryBudget)
+	defer cancel()
 	for _, ct := range cts {
 		if seen[ct.Image] || ct.Image == "" {
 			continue
@@ -66,7 +76,19 @@ func (c *Core) checkImages(ctx context.Context, cts []hostscript.Container) []Im
 			out = append(out, cached)
 			continue
 		}
-		d, err := c.Registry.Digest(ctx, ct.Image)
+		var d string
+		var err error
+		downKey, down := "", ""
+		if ref, perr := registry.Parse(ct.Image); perr == nil {
+			downKey = "regdown:" + ref.Registry
+		}
+		if ctx.Err() != nil {
+			err = errors.New("Zeit für die Abfrage der Registries abgelaufen – folgt beim nächsten Abgleich")
+		} else if ok, _ := c.St.CacheGet(downKey, ttlRegistryDown, &down); ok {
+			err = errors.New(down)
+		} else if d, err = c.Registry.Digest(ctx, ct.Image); errors.Is(err, registry.ErrUnreachable) && ctx.Err() == nil {
+			_ = c.St.CachePut(downKey, clipStr(err.Error(), maxMessage)) // not when our own time was up
+		}
 		switch {
 		case err == nil:
 			ic.Remote = d
@@ -75,7 +97,7 @@ func (c *Core) checkImages(ctx context.Context, cts []hostscript.Container) []Im
 		case errors.Is(err, registry.ErrAuth):
 			ic.Auth = true
 		default:
-			ic.Error = err.Error()
+			ic.Error = clipStr(err.Error(), maxMessage) // may quote the registry
 		}
 		if ic.Error == "" {
 			_ = c.St.CachePut(key, ic)

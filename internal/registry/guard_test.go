@@ -21,12 +21,14 @@ func TestPublicAddr(t *testing.T) {
 	}
 }
 
+var innerDigest = "sha256:" + strings.Repeat("1", 64)
+
 // Client-supplied image names and token addresses must not lead into the internal network.
 func TestGuard(t *testing.T) {
 	hits := 0
 	inner := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		w.Header().Set("Docker-Content-Digest", "sha256:inner")
+		w.Header().Set("Docker-Content-Digest", innerDigest)
 	}))
 	defer inner.Close()
 	host := strings.TrimPrefix(inner.URL, "https://")
@@ -40,7 +42,7 @@ func TestGuard(t *testing.T) {
 	c := New([]string{" " + host + " "})
 	g := c.HTTP.Transport.(*guard)
 	g.open = inner.Client().Transport
-	if d, err := c.Digest(context.Background(), host+"/app:1"); err != nil || d != "sha256:inner" || hits != 1 {
+	if d, err := c.Digest(context.Background(), host+"/app:1"); err != nil || d != innerDigest || hits != 1 {
 		t.Errorf("listed registry: %q %v (%d requests)", d, err, hits)
 	}
 	// a foreign registry names the listed one (or plain HTTP) as its token service

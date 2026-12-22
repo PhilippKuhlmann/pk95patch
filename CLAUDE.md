@@ -7,6 +7,8 @@ life (endoflife.date). Single Go binary, SQLite, embedded vanilla-JS SPA in the 
 Installation and env: `README.md`; every feature with its rules: `docs/funktionen.md` (keep both current). Shared types: `internal/model` (read it first – it is the contract).
 
 - Run tests: `go test -race ./...`; all static checks: `make check` (vet incl. GOOS=linux, gofmt, `node --check`, `sh -n`).
+  Known vulnerabilities: `make vuln` (govulncheck; part of CI and `make release`). `toolchain` in `go.mod` is the minimum Go for
+  releases – raise it (and the digest in `Dockerfile`) when Go publishes security fixes.
 - Demo UI: `.claude/launch.json` → `demo` (port 18098, simulated hosts in `internal/fake`); login in `data/demo/test-login`.
 - Public demo: `.claude/launch.json` → `public-demo` (port 18644), see "Public demo" below.
 - Agent cross-build: `make agents` → `dist/agents/` (linux amd64/arm64, CGO-free).
@@ -196,5 +198,33 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   belong there. Nothing goes out: messages through `core.Send`, lookups from `fake/samples/lookups.json.gz` (`offline.go`;
   after changing simulated packages run `samples/gen.go`, the test names missing versions). `fake/public.go` fills the history;
   example names only (`muster.example`, documentation addresses – the repository is public). Policies do not run.
+- Locks in `core`: planMu → rebootMu → jobMu → hostMu → mu (only further right). Automatic restarts only through `queueReboot`;
+  policy triggers start with `Richtlinie „` (`policyTrigger`), `EnqueueUntil` enforces window and freeze for them. Plan steps take
+  fresh facts through `Core.fresh`; `clusterFacts.blockers` is the only rule set for preview and plan. `PVE.Unknown` = Proxmox did
+  not answer: never restart. `c.now()` is a method; replace the clock with `SetNow` only.
+- Risk: `Partial` = something is missing, zero findings prove nothing. Alerts compare with `KnownVulns`/`KnownEOL` (only a complete
+  assessment replaces them). `vuln.Covered` decides whether an empty OSV answer means clean. `vuln.service` leaves a dead lookup
+  service alone for 5 min; `AskAgain` ends that. `last_error` counts as an error in every state (`HostRow.failing`).
+- Notifications: one `outbound` per channel (`claim`/`settle`, retries); scheduled reports use `sendMailing` (settings `digest_sent`,
+  `report_sent`, `reports_from`). Reports count jobs by `JobsEnded`. `notify.Message.Source` is the client name; "PK95 Patch" for
+  own messages.
+- Sign-in: password sessions only via `CreatePasswordSession`. `quota` limits successes, `attempt` failures; password checks of
+  signed-in users use `ownKey`. Database errors answer 503, never 401 (agents drop results on 401). Public `POST /api/*` need
+  `X-PK95`. Reboots of several clients go through `RebootHold` with `Guard`. Never log what was typed as an unknown user name.
+- Update helper: `unfinished` (second `PathExists`) + `Status.Beats` (mtime of status.json); `resume` ends a killed update. Copies are
+  complete from step `restart` on; the server program is swapped last.
+- Host scripts: holds for one run only via `pk_hold`/`pk_release` (noted in `/var/lib/pk95patch-host`, root only; the next script
+  releases leftovers). Code of a site only via `pk_site`/`pk_ask`/`pk_cap`; `pk_wp_safe`/`pk_nc_safe` take the user handed to
+  `pk_as`. A failed simulation is `@@error` without `@@upgradable` (`UpgradableKnown`), never an empty list. A source
+  that did not load is `fetch-failed:<name>` in `@@repoissues` (`sourceError` → client state error). PowerShell 5.1: wrap function results in `@(…)`; redirect native stderr only under
+  `$ErrorActionPreference = 'Continue'`. CI runs the Windows tests with powershell.exe.
+- Time limit of agent jobs (`agent.stopScript`): a package manager in the script's process group (`packagesBusy`) is never signalled;
+  otherwise TERM, after 3 min KILL. The agent reports `AgentProgress.Overdue` every minute, the server keeps the job (`overdueAlive`:
+  quiet ≤ 15 min, ≤ 24 h).
+- Agent updates: the agent trusts only `release.json` + `.sig` (`signedSum`: key, version newer, file of its platform). They lie next to
+  the agent files (helper, `install`, Docker image: CI takes the files of the published release, `pk95patch-release verify`).
+- Rings: compare through `ringKey` – a KB counts by its number (open "verfügbar", installed "installiert"); proof also from `pkg_events`.
+- Windows install command: the certificate check is compiled (`PK95Pin`, `pinPS`; also in PK95 Endpoint and PK95 Monitoring) – a
+  script block fails on .NET threads without a runspace.
 - Visitor address: `Server.clientIP` / `fromProxy` (`api/proxy.go`, `PK95_TRUSTED_PROXIES`); never read X-Forwarded-* elsewhere.
 - Not yet done: PK95 Core mode (app protocol v1, `/core/*`) multiple users.

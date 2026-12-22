@@ -44,7 +44,7 @@ pk_upd_wp() {
 		pk_appres "$uwt" failed "Die Dateien gehören root – Updates laufen nur als Eigentümer der Dateien" "$uwf"
 		return 1
 	fi
-	if ! pk_wp_safe "$uwp"; then
+	if ! pk_wp_safe "$uwo" "$uwp"; then
 		pk_appres "$uwt" failed "Auch andere Benutzer können das Verzeichnis oder wichtige Dateien ändern" "$uwf"
 		return 1
 	fi
@@ -65,30 +65,41 @@ pk_upd_wp() {
 	# 40 minutes, so one site cannot hold the client's job slot (and its package window)
 	PK_END=$(($(date +%s) + ${PK95_TEST_APP_BUDGET:-2400}))
 	log "$uwt: Datenbank sichern …"
-	if ! pk_wp "$uwo" "$uwp" db export - --skip-plugins --skip-themes >"$uwbf" 2>/dev/null </dev/null || [ ! -s "$uwbf" ]; then
+	# at most half of the free space: what comes here is the output of the site's code
+	uwmax=${PK95_TEST_BACKUP_MAX:-$(df -Pk "$uwb" | awk 'NR == 2 { printf "%.0f", $4 * 512 }')}
+	if ! pk_cap "${uwmax:-0}" pk_wp "$uwo" "$uwp" db export - --skip-plugins --skip-themes >"$uwbf" 2>/dev/null </dev/null || [ ! -s "$uwbf" ]; then
 		PK_END=
 		rm -f "$uwbf"
 		pk_appres "$uwt" failed "Sicherung der Datenbank schlug fehl – nichts geändert" "$uwf"
 		return 1
 	fi
+	if [ "$(wc -c <"$uwbf")" -ge "$uwmax" ]; then
+		PK_END=
+		rm -f "$uwbf"
+		pk_appres "$uwt" failed "Die Sicherung der Datenbank braucht mehr als die Hälfte des freien Platzes ($uwb) – nichts geändert" "$uwf"
+		return 1
+	fi
 	chmod 600 "$uwbf"
 	if have gzip; then gzip -f "$uwbf" && uwbf="$uwbf.gz"; fi
-	ls -1t "$uwb/wordpress/wp$uwk-"*.sql* 2>/dev/null | tail -n +4 | while read -r uwold; do rm -f "$uwold"; done
+	# with the date in the pattern: "shop-*" would also match the backups of "shop-test"
+	uwd='[0-9][0-9][0-9][0-9]'
+	# shellcheck disable=SC2086
+	ls -1t "$uwb/wordpress/wp$uwk-"$uwd$uwd-$uwd[0-9][0-9].sql* 2>/dev/null | tail -n +4 | while read -r uwold; do rm -f "$uwold"; done
 	log "$uwt: WordPress aktualisieren …"
-	if ! pk_run pk_wp "$uwo" "$uwp" core update; then
+	if ! pk_site pk_wp "$uwo" "$uwp" core update; then
 		PK_END=
 		pk_appres "$uwt" failed "wp core update schlug fehl (Sicherung: $uwbf)" "$uwf" "$(pk_wpver "$uwp")"
 		return 1
 	fi
-	pk_run pk_wp "$uwo" "$uwp" core update-db
+	pk_site pk_wp "$uwo" "$uwp" core update-db
 	uwbad=
 	if [ "$PK95_ACTION" = all ]; then
 		log "$uwt: Plugins und Themes aktualisieren …"
-		pk_run pk_wp "$uwo" "$uwp" plugin update --all || uwbad="Plugins"
-		pk_run pk_wp "$uwo" "$uwp" theme update --all || uwbad="${uwbad:+$uwbad, }Themes"
-		pk_run pk_wp "$uwo" "$uwp" language core update
-		pk_run pk_wp "$uwo" "$uwp" language plugin update --all
-		pk_run pk_wp "$uwo" "$uwp" language theme update --all
+		pk_site pk_wp "$uwo" "$uwp" plugin update --all || uwbad="Plugins"
+		pk_site pk_wp "$uwo" "$uwp" theme update --all || uwbad="${uwbad:+$uwbad, }Themes"
+		pk_site pk_wp "$uwo" "$uwp" language core update
+		pk_site pk_wp "$uwo" "$uwp" language plugin update --all
+		pk_site pk_wp "$uwo" "$uwp" language theme update --all
 	fi
 	uwto=$(pk_wpver "$uwp")
 	# does the site still load (with its plugins)?
@@ -125,7 +136,7 @@ pk_upd_nc() {
 		pk_appres "$unt" failed "config.php gehört root – Updates laufen nur als Eigentümer der Dateien" "$unf"
 		return 1
 	fi
-	if ! pk_nc_safe "$unp"; then
+	if ! pk_nc_safe "$uno" "$unp"; then
 		pk_appres "$unt" failed "Auch andere Benutzer können das Verzeichnis oder wichtige Dateien ändern" "$unf"
 		return 1
 	fi
@@ -149,7 +160,7 @@ pk_upd_nc() {
 			return 1
 		fi
 		log "$unt: Nextcloud $unf → $unnew (Updater mit eigener Sicherung) …"
-		if ! (cd "$unp" && pk_run pk_as "$uno" php "$unp/updater/updater.phar" --no-interaction); then
+		if ! (cd "$unp" && pk_site pk_as "$uno" php "$unp/updater/updater.phar" --no-interaction); then
 			PK_END=
 			pk_appres "$unt" failed "Der Nextcloud-Updater schlug fehl (siehe Protokoll)" "$unf" "$(pk_ncver "$unp")"
 			return 1
@@ -160,7 +171,7 @@ pk_upd_nc() {
 	unbad=
 	if [ "$PK95_ACTION" = all ]; then
 		log "$unt: Apps aktualisieren …"
-		(cd "$unp" && pk_run pk_as "$uno" php "$unp/occ" app:update --all) || unbad=1
+		(cd "$unp" && pk_site pk_as "$uno" php "$unp/occ" app:update --all) || unbad=1
 	fi
 	unst=$(cd "$unp" && pk_ask 120 pk_as "$uno" php "$unp/occ" status --output=json)
 	unto=$(pk_ncver "$unp")
@@ -204,7 +215,7 @@ pk_upd_aio() {
 	while [ $uai -lt 3 ]; do
 		uami=$(docker inspect --format '{{.Image}}' "$uam" 2>/dev/null)
 		log "Nextcloud AIO: Aktualisierung über den Mastercontainer$([ $uab = 1 ] && echo " (vorher Sicherung)") …"
-		pk_run docker exec --env AUTOMATIC_UPDATES=1 --env DAILY_BACKUP=$uab "$uam" /daily-backup.sh
+		pk_site docker exec --env AUTOMATIC_UPDATES=1 --env DAILY_BACKUP=$uab "$uam" /daily-backup.sh
 		uab=0
 		uaw=0
 		while [ $uaw -lt 60 ]; do

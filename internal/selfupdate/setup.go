@@ -74,6 +74,7 @@ Description=PK95 Patch: update requested
 
 [Path]
 PathExists=` + filepath.Join(h.DataDir, requestFile) + `
+PathExists=` + filepath.Join(StateDir, unfinished) + `
 
 [Install]
 WantedBy=multi-user.target

@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -396,8 +397,14 @@ func (a *Agent) SelfUpdate(ctx context.Context, u model.AgentUpdate) error {
 	if err == nil {
 		// the new build must at least start
 		out, verr := exec.CommandContext(ctx, tmp, "version").CombinedOutput()
-		if verr != nil || !strings.Contains(string(out), "pk95patch-agent") {
+		f := strings.Fields(string(out))
+		i := slices.Index(f, "pk95patch-agent") + 1
+		switch {
+		case verr != nil || i == 0 || i == len(f):
 			err = fmt.Errorf("neue Version startet nicht: %v %s", verr, strings.TrimSpace(string(out)))
+		case f[i] != u.Version:
+			// the server would offer it again and again, with a restart every time
+			err = fmt.Errorf("die Agent-Datei auf dem Server hat die Version %.40q statt %q – Agent-Dateien des Servers erneuern", f[i], u.Version)
 		}
 	}
 	if err == nil {

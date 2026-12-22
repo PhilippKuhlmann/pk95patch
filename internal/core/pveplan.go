@@ -55,6 +55,8 @@ const (
 	waitTasks    = 30 * time.Minute // running Proxmox tasks before a restart
 	planKeep     = 30               // finished plans kept
 	planRescanIn = 30               // seconds between scans while waiting for a node
+	maxRefused   = 5                // refused restarts of a node until the plan gives up
+	reportLimit  = 2 * time.Minute  // the report of a finished job is in the host state by then
 )
 
 // Plan is a patch plan (stored as object "pveplan").
@@ -87,7 +89,14 @@ type PlanNode struct {
 	Tries   int        `json:"tries,omitempty"`
 	Moves   []PlanMove `json:"moves,omitempty"`
 	CephSet bool       `json:"ceph_set,omitempty"` // noout set for this node
-	Result  string     `json:"result,omitempty"`
+	// Check: the scan that brings the step fresh facts (Core.fresh).
+	Check int64 `json:"check,omitempty"`
+	// Refused: how often guests or tasks stood against the restart (survives the steps).
+	Refused int `json:"refused,omitempty"`
+	// Rebooted: when the restart was ordered – what the uptime is compared with. Not Since: that
+	// starts again when a paused plan is resumed.
+	Rebooted int64  `json:"rebooted,omitempty"`
+	Result   string `json:"result,omitempty"`
 }
 
 // PlanMove is a guest migrated away from the node.
@@ -158,6 +167,75 @@ type Preview struct {
 	Notes    []string      `json:"notes"`
 	Warnings []string      `json:"warnings"`
 	Blockers []string      `json:"blockers"`
+}
+
+// clusterFacts is what decides whether one more node may restart.
+type clusterFacts struct {
+	nodes, online int
+	quorate       string
+	qdevice       bool
+	ha            int
+	ceph          bool
+	cephHealth    string
+}
+
+// costsQuorum: with one more node down the cluster has no majority (clusters of two nodes have
+// their own rule, see blockers).
+func (f clusterFacts) costsQuorum() bool {
+	votes, after := f.nodes, f.online-1
+	if f.qdevice {
+		votes, after = votes+1, after+1
+	}
+	return f.nodes > 2 && after < votes/2+1
+}
+
+// blockers: why no node may restart now. The preview asks before the start, the plan again
+// with the node's own fresh facts – hours may lie between the two.
+func (f clusterFacts) blockers() []string {
+	out := []string{}
+	if f.nodes > 1 && f.quorate != "yes" {
+		out = append(out, "Der Cluster hat laut letzter Prüfung kein Quorum.")
+	}
+	if f.nodes == 2 && !f.qdevice && f.ha > 0 {
+		out = append(out, "2-Knoten-Cluster ohne QDevice mit HA-Gästen: Startet ein Knoten neu, verliert der andere das Quorum und HA schaltet ihn ab (Fencing). Erst ein QDevice einrichten (pvecm qdevice setup).")
+	}
+	if f.costsQuorum() {
+		out = append(out, fmt.Sprintf("Nur %d von %d Knoten online – ein weiterer Neustart würde das Quorum kosten.", f.online, f.nodes))
+	}
+	if f.ceph {
+		switch f.cephHealth {
+		case "ok", "noout", "", "unknown":
+		default:
+			out = append(out, "Ceph ist nicht gesund ("+f.cephHealth+") – erst „ceph health detail“ prüfen.")
+		}
+	}
+	return out
+}
+
+// blocker tells why the plan must not go on with a node now ("" = it may), from the node's
+// fresh facts. What the preview only warns about because its scan may be old – no answer from
+// Proxmox or Ceph – stops the plan here.
+func (p *Plan) blocker(pp *hostscript.PVEInfo) string {
+	switch {
+	case pp == nil:
+		return "keine Proxmox-Daten"
+	case pp.Unknown:
+		return pveSilent
+	case p.Ceph && (pp.CephHealth == "" || pp.CephHealth == "unknown"):
+		return "Ceph antwortet nicht – der Zustand ist unbekannt."
+	case pp.Cluster != "" && len(pp.Nodes) == 0:
+		return "Die Knotenliste des Clusters fehlt – ist er erreichbar?"
+	}
+	f := clusterFacts{nodes: len(pp.Nodes), quorate: pp.Quorate, qdevice: pp.QDevice, ha: pp.HA, ceph: p.Ceph, cephHealth: pp.CephHealth}
+	for _, x := range pp.Nodes {
+		if x.Online {
+			f.online++
+		}
+	}
+	if b := f.blockers(); len(b) > 0 {
+		return b[0]
+	}
+	return ""
 }
 
 type pveMember struct {
@@ -391,8 +469,10 @@ func (c *Core) PlanPreview(key, mode string) (Preview, error) {
 		switch {
 		case r.State == StateOffline:
 			pn.Problem = "Agent ohne Kontakt"
-		case r.State == StateError:
+		case r.failing(): // also with open security updates, which outrank the error in State
 			pn.Problem = "letzte Prüfung fehlgeschlagen"
+		case m.st.Inv.PVE.Unknown:
+			pn.Problem = "Proxmox antwortet nicht"
 		case !nd.Online && n > 1:
 			pn.Problem = "laut Cluster offline"
 		}
@@ -413,36 +493,20 @@ func (c *Core) PlanPreview(key, mode string) (Preview, error) {
 	if mode == PlanMigrate && standalone {
 		pv.Blockers = append(pv.Blockers, "Einzelknoten: Die Gäste können nirgendwohin verschoben werden – „Ohne Verschieben“ wählen.")
 	}
-	if n > 1 && quorate != "yes" {
-		pv.Blockers = append(pv.Blockers, "Der Cluster hat laut letzter Prüfung kein Quorum.")
+	facts := clusterFacts{nodes: n, online: online, quorate: quorate, qdevice: qdevice, ha: ha, ceph: ceph, cephHealth: cephHealth}
+	pv.Blockers = append(pv.Blockers, facts.blockers()...)
+	if n == 2 && !qdevice && ha == 0 {
+		pv.Warnings = append(pv.Warnings, "2-Knoten-Cluster ohne QDevice: Während ein Knoten neu startet, hat der andere kein Quorum. Gäste laufen weiter, aber Starten, Migrieren und Konfigurieren geht in dieser Zeit nicht.")
 	}
-	if n == 2 && !qdevice {
-		if ha > 0 {
-			pv.Blockers = append(pv.Blockers, "2-Knoten-Cluster ohne QDevice mit HA-Gästen: Startet ein Knoten neu, verliert der andere das Quorum und HA schaltet ihn ab (Fencing). Erst ein QDevice einrichten (pvecm qdevice setup).")
-		} else {
-			pv.Warnings = append(pv.Warnings, "2-Knoten-Cluster ohne QDevice: Während ein Knoten neu startet, hat der andere kein Quorum. Gäste laufen weiter, aber Starten, Migrieren und Konfigurieren geht in dieser Zeit nicht.")
-		}
-	}
-	if n > 2 {
-		votes, after := n, online-1
-		if qdevice {
-			votes, after = votes+1, after+1
-		}
-		if after < votes/2+1 {
-			pv.Blockers = append(pv.Blockers, fmt.Sprintf("Nur %d von %d Knoten online – ein weiterer Neustart würde das Quorum kosten.", online, n))
-		} else if online < n {
-			pv.Warnings = append(pv.Warnings, fmt.Sprintf("%d von %d Knoten online – weniger Ziele für die Gäste.", online, n))
-		}
+	if n > 2 && online < n && !facts.costsQuorum() {
+		pv.Warnings = append(pv.Warnings, fmt.Sprintf("%d von %d Knoten online – weniger Ziele für die Gäste.", online, n))
 	}
 	if ceph {
 		switch cephHealth {
-		case "ok":
 		case "noout":
 			pv.Warnings = append(pv.Warnings, "Ceph: Das Flag noout ist bereits gesetzt. Der Plan setzt es für jeden Neustart und hebt es danach auf.")
 		case "", "unknown":
 			pv.Warnings = append(pv.Warnings, "Ceph-Zustand unbekannt – nach der nächsten Prüfung erneut ansehen.")
-		default:
-			pv.Blockers = append(pv.Blockers, "Ceph ist nicht gesund ("+cephHealth+") – erst „ceph health detail“ prüfen.")
 		}
 		pv.Notes = append(pv.Notes, "Ceph: Vor jedem Neustart wird „ceph osd set noout“ gesetzt; weiter geht es erst, wenn Ceph danach wieder gesund ist. Dann wird noout aufgehoben.")
 	}
@@ -617,7 +681,7 @@ func (c *Core) PlanAction(id, action, by string) (Plan, error) {
 			return p, errors.New("Der Plan läuft bereits.")
 		}
 		p.State, p.Message = PlanRunning, ""
-		n.Job, n.Tries, n.Since = 0, 0, now.Unix()
+		n.Job, n.Tries, n.Check, n.Refused, n.Since = 0, 0, 0, 0, now.Unix()
 		p.log(n.Name, "info", "Fortgesetzt von "+by, now)
 	case "skip":
 		if p.State != PlanPaused {
@@ -631,12 +695,22 @@ func (c *Core) PlanAction(id, action, by string) (Plan, error) {
 				n.Moves[i].Back = n.Moves[i].Back || n.Step == stepReturn
 			}
 		}
+		if n.Step == stepReboot && n.Rebooted == 0 {
+			n.Rebooted = n.Since // restarted by hand while the plan stood here
+		}
 		nextStep(n, now)
 	case "cancel":
 		p.State, p.Ended = PlanCanceled, now.Unix()
 		msg := "Abgebrochen von " + by + "."
-		for _, x := range p.Nodes {
-			if x.CephSet {
+		running := false
+		for _, id := range []int64{n.Job, n.Check} {
+			// what has not started yet must not start any more (a restart least of all)
+			if j, err := c.St.Job(id); err == nil && j.Ended == 0 && c.St.CancelJob(id, "Abgebrochen mit dem Patchplan") != nil {
+				running = running || id == n.Job
+			}
+		}
+		for i, x := range p.Nodes {
+			if x.CephSet || i == p.Current && x.Step == stepNoout && running {
 				msg += " Achtung: Das Ceph-Flag noout ist noch gesetzt („ceph osd unset noout“)."
 				break
 			}
@@ -706,7 +780,7 @@ func (c *Core) pause(p *Plan, n *PlanNode, msg string) {
 func nextStep(n *PlanNode, now time.Time) {
 	i := slices.Index(stepOrder, n.Step)
 	n.Step = stepOrder[min(i+1, len(stepOrder)-1)]
-	n.Job, n.Tries, n.Since = 0, 0, now.Unix()
+	n.Job, n.Tries, n.Check, n.Since = 0, 0, 0, now.Unix()
 }
 
 func (c *Core) finishNode(p *Plan, n *PlanNode, now time.Time) {
@@ -746,6 +820,63 @@ func (c *Core) start(p *Plan, n *PlanNode, kind string, params model.JobParams) 
 	n.Job = j.ID
 }
 
+// fresh gets the step the facts of a scan that started after it asked (n.Check): true when
+// they are in the host state st. The step sets n.Check to 0 to ask again.
+func (c *Core) fresh(p *Plan, n *PlanNode, st HostState) bool {
+	if n.Check == 0 {
+		j, err := c.EnqueueUntil(n.HostID, model.JobScan, model.JobParams{}, "Patchplan "+p.Title, 0)
+		if err != nil {
+			c.pause(p, n, "Auftrag nicht angelegt: "+err.Error())
+			return false
+		}
+		n.Check = j.ID
+		return false
+	}
+	j, err := c.St.Job(n.Check)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		n.Check = 0
+	case err != nil || j.State == model.JobQueued || j.State == model.JobRunning:
+	case j.State != model.JobOK:
+		c.pause(p, n, "Prüfung fehlgeschlagen: "+j.Summary)
+	case st.InvJob >= j.ID:
+		return true
+	case c.lost(j):
+		n.Check = 0
+	}
+	return false
+}
+
+// lost: the job has ended long enough ago, its report will not come any more (the server
+// stopped between ending the job and storing it).
+func (c *Core) lost(j model.Job) bool { return c.now().Unix()-j.Ended > int64(reportLimit/time.Second) }
+
+// result returns the job of the step once it has ended and the host state has its report. When
+// the report got lost a new scan replaces it, so that the plan does not wait for ever.
+func (c *Core) result(p *Plan, n *PlanNode, st HostState) (model.Job, bool) {
+	j, done := c.jobOf(n)
+	if !done {
+		return j, false
+	}
+	if c.caught(st, j) {
+		return j, true
+	}
+	return j, c.lost(j) && c.fresh(p, n, st)
+}
+
+// rebootRefusal counts a restart that guests or tasks on the node stood against; the plan looks again
+// with fresh facts, but not for ever. False: it gave up and paused.
+func (c *Core) rebootRefusal(p *Plan, n *PlanNode, why string) bool {
+	n.Refused++
+	n.Job, n.Check = 0, 0
+	if n.Refused >= maxRefused {
+		c.pause(p, n, fmt.Sprintf("Neustart %d-mal zurückgestellt, zuletzt: %s", n.Refused, why))
+		return false
+	}
+	p.log(n.Name, "warn", why, c.now())
+	return true
+}
+
 // advance works on the current node; true when the next step can follow right away.
 func (c *Core) advance(p *Plan) bool {
 	if p.State != PlanRunning || p.Current >= len(p.Nodes) {
@@ -766,16 +897,16 @@ func (c *Core) advance(p *Plan) bool {
 			c.start(p, n, model.JobScan, model.JobParams{})
 			return false
 		}
-		j, done := c.jobOf(n)
-		if !done || !c.caught(st, j) {
+		j, ok := c.result(p, n, st)
+		if !ok {
 			return false
 		}
 		if j.State != model.JobOK {
 			c.pause(p, n, "Prüfung fehlgeschlagen: "+j.Summary)
 			return false
 		}
-		if pp := st.Inv.PVE; pp != nil && pp.Cluster != "" && pp.Quorate != "yes" {
-			c.pause(p, n, "Cluster ohne Quorum")
+		if why := p.blocker(st.Inv.PVE); why != "" {
+			c.pause(p, n, why)
 			return false
 		}
 		nextStep(n, now)
@@ -788,8 +919,8 @@ func (c *Core) advance(p *Plan) bool {
 			c.start(p, n, model.JobUpgrade, model.JobParams{Mode: model.ModeAll, Exclude: PkgExcludes(g.Exclude), Block: blockSpecs(c.blocksFor(h))})
 			return false
 		}
-		j, done := c.jobOf(n)
-		if !done || !c.caught(st, j) {
+		j, ok := c.result(p, n, st)
+		if !ok {
 			return false
 		}
 		if j.State != model.JobOK {
@@ -820,8 +951,8 @@ func (c *Core) advance(p *Plan) bool {
 			c.start(p, n, model.JobPVE, model.JobParams{Action: action})
 			return false
 		}
-		j, done := c.jobOf(n)
-		if !done || !c.caught(st, j) {
+		j, ok := c.result(p, n, st)
+		if !ok {
 			return false
 		}
 		if j.State != model.JobOK {
@@ -842,6 +973,10 @@ func (c *Core) advance(p *Plan) bool {
 			pp := st.Inv.PVE
 			if pp == nil {
 				c.pause(p, n, "keine Proxmox-Daten")
+				return false
+			}
+			if pp.Unknown {
+				c.pause(p, n, pveSilent)
 				return false
 			}
 			guests := running(pp.GuestList)
@@ -872,13 +1007,15 @@ func (c *Core) advance(p *Plan) bool {
 			p.log(n.Name, "info", fmt.Sprintf("Migriere %s weg", plural(len(moves), "Gast", "Gäste")), now)
 			for _, m := range moves {
 				m.Pending = true
+				// a guest that came back since goes away again: one entry, one way back
+				n.Moves = slices.DeleteFunc(n.Moves, func(x PlanMove) bool { return x.Type == m.Type && x.ID == m.ID })
 				n.Moves = append(n.Moves, m)
 			}
 			c.start(p, n, model.JobPVE, model.JobParams{Action: model.PVEMigrate, Moves: spec})
 			return false
 		}
-		j, done := c.jobOf(n)
-		if !done || !c.caught(st, j) {
+		j, ok := c.result(p, n, st)
+		if !ok {
 			return false
 		}
 		var failed []string
@@ -888,6 +1025,7 @@ func (c *Core) advance(p *Plan) bool {
 				results[fmt.Sprintf("%s:%d", m.Type, m.ID)] = m
 			}
 		}
+		noReport := j.State == model.JobOK && st.PVEJob != j.ID // lost, but every guest moved
 		kept := n.Moves[:0]
 		for _, m := range n.Moves {
 			if !m.Pending {
@@ -896,7 +1034,7 @@ func (c *Core) advance(p *Plan) bool {
 			}
 			r, ok := results[fmt.Sprintf("%s:%d", m.Type, m.ID)]
 			switch {
-			case ok && r.OK:
+			case ok && r.OK || noReport:
 				m.Pending = false
 				kept = append(kept, m)
 				p.log(n.Name, "info", guestLabel(m.Type, m.ID, m.Name)+" → "+m.To, now)
@@ -907,7 +1045,7 @@ func (c *Core) advance(p *Plan) bool {
 			}
 		}
 		n.Moves = kept
-		n.Job = 0
+		n.Job, n.Check = 0, 0
 		if j.State != model.JobOK {
 			if len(failed) == 0 {
 				failed = append(failed, j.Summary)
@@ -919,37 +1057,49 @@ func (c *Core) advance(p *Plan) bool {
 
 	case stepReboot:
 		if n.Job == 0 {
-			if pp := st.Inv.PVE; pp != nil && pp.Tasks > 0 {
+			// evacuating may have taken hours: look at the cluster and the node again right before
+			if !c.fresh(p, n, st) {
+				return false
+			}
+			pp := st.Inv.PVE
+			if why := p.blocker(pp); why != "" {
+				c.pause(p, n, why)
+				return false
+			}
+			if left := len(running(pp.GuestList)); p.Mode == PlanMigrate && left > 0 {
+				if !c.rebootRefusal(p, n, fmt.Sprintf("auf dem Knoten %s wieder %s", map[bool]string{true: "läuft", false: "laufen"}[left == 1], plural(left, "Gast", "Gäste"))) {
+					return false
+				}
+				n.Step, n.Tries = stepEvacuate, 0
+				return true
+			}
+			if pp.Tasks > 0 {
 				if now.Sub(time.Unix(n.Since, 0)) > waitTasks {
 					c.pause(p, n, fmt.Sprintf("seit 30 Minuten laufen Proxmox-Aufgaben (%d)", pp.Tasks))
 					return false
 				}
 				if last, ok := c.lastScanJob(h.ID); !ok || now.Unix()-last > 60 {
-					_, _ = c.EnqueueUntil(h.ID, model.JobScan, model.JobParams{}, "Patchplan "+p.Title, 0)
+					n.Check = 0
+					return true
 				}
 				return false
 			}
 			p.log(n.Name, "info", "Starte den Knoten neu", now)
+			n.Rebooted = now.Unix()
 			c.start(p, n, model.JobReboot, model.JobParams{Guard: p.Mode == PlanMigrate})
 			return false
 		}
-		j, done := c.jobOf(n)
-		if !done || !c.caught(st, j) {
+		j, ok := c.result(p, n, st)
+		if !ok {
 			return false
 		}
 		switch {
 		case j.State == model.JobOK:
 			nextStep(n, now)
 			return true
-		case j.State == model.JobCanceled && n.Tries < 10:
-			// the guard on the host saw guests or tasks: look again (evacuate once more)
-			n.Tries++
-			p.log(n.Name, "warn", j.Summary, now)
-			n.Job = 0
-			if p.Mode == PlanMigrate {
-				n.Step = stepEvacuate
-			}
-			return false
+		case j.State == model.JobCanceled && strings.HasPrefix(j.Summary, rebootRefused):
+			// the guard on the host saw guests or tasks: look again (guests are evacuated once more)
+			return c.rebootRefusal(p, n, j.Summary)
 		default:
 			c.pause(p, n, "Neustart: "+j.Summary)
 			return false
@@ -963,12 +1113,16 @@ func (c *Core) advance(p *Plan) bool {
 			}
 			return false
 		}
-		rebooted := st.Inv.Uptime > 0 && st.Inv.Uptime <= now.Unix()-n.Since+120
+		since := n.Rebooted
+		if since == 0 {
+			since = n.Since
+		}
+		rebooted := st.Inv.Uptime > 0 && st.Inv.Uptime <= now.Unix()-since+bootSlack
 		pp := st.Inv.PVE
-		if n.Job != 0 && j.State == model.JobOK && c.caught(st, j) && rebooted && pp != nil {
+		if n.Job != 0 && j.State == model.JobOK && c.caught(st, j) && rebooted && pp != nil && !pp.Unknown {
 			healthy := (pp.Cluster == "" || pp.Quorate == "yes") && (!p.Ceph || pp.CephHealth == "ok" || pp.CephHealth == "noout")
 			if healthy {
-				p.log(n.Name, "info", fmt.Sprintf("Wieder da nach %s", time.Duration(now.Unix()-n.Since)*time.Second), now)
+				p.log(n.Name, "info", fmt.Sprintf("Wieder da nach %s", time.Duration(now.Unix()-since)*time.Second), now)
 				nextStep(n, now)
 				return true
 			}
@@ -1006,8 +1160,8 @@ func (c *Core) advance(p *Plan) bool {
 			c.start(p, n, model.JobPVE, model.JobParams{Action: model.PVEMigrate, Moves: spec})
 			return false
 		}
-		j, done := c.jobOf(n)
-		if !done || !c.caught(st, j) {
+		j, ok := c.result(p, n, st)
+		if !ok {
 			return false
 		}
 		var failed []string
@@ -1025,6 +1179,11 @@ func (c *Core) advance(p *Plan) bool {
 						failed = append(failed, guestLabel(m.Type, m.ID, m.Name)+": "+firstNonEmpty(r.Detail, "fehlgeschlagen"))
 					}
 				}
+			}
+		}
+		if j.State == model.JobOK { // all of them, even when the single results got lost
+			for i := range n.Moves {
+				n.Moves[i].Back = true
 			}
 		}
 		n.Job = 0

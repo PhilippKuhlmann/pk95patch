@@ -8,3 +8,12 @@ func FetchFailureForTest(log string) string { return fetchFailure(log) }
 
 // UpdateStateForTest exposes updateState.
 func (c *Core) UpdateStateForTest(hostID string, f func(*HostState)) { c.updateState(hostID, f) }
+
+// QueueRebootForTest exposes queueReboot for a policy restart.
+func (c *Core) QueueRebootForTest(hostID, trigger string, until int64) (string, error) {
+	h, err := c.Host(hostID)
+	if err != nil {
+		return "", err
+	}
+	return c.queueReboot(h, c.policyOf(h), trigger, until, false)
+}

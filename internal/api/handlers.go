@@ -264,6 +264,9 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 	n, skipped := 0, []string{}
 	for _, id := range req.IDs {
 		p, err := s.params(id, req.Action, req.actionReq)
+		if err == nil && req.Action == model.JobReboot {
+			err = s.bulkReboot(id, &p)
+		}
 		if err == nil {
 			_, err = s.C.Enqueue(id, req.Action, p, currentUser(r).Username)
 		}
@@ -276,6 +279,22 @@ func (s *Server) bulk(w http.ResponseWriter, r *http.Request) {
 		n++
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"queued": n, "skipped": skipped})
+}
+
+// bulkReboot applies the rules of automatic reboots to a reboot of many clients at once: nobody
+// looked at each of them, and all nodes of a Proxmox cluster together would take it down. The host
+// checks guests and tasks again (Guard). A single reboot stays the user's decision.
+func (s *Server) bulkReboot(id string, p *model.JobParams) error {
+	h, err := s.C.Host(id)
+	if err != nil {
+		return err
+	}
+	g, _ := s.C.Group(h.GroupID) // manual: the policy's own switch does not matter
+	if hold := s.C.RebootHold(h, g, true); hold != "" {
+		return errors.New(hold)
+	}
+	p.Guard = true
+	return nil
 }
 
 // testSSH tries the connection with the form values (before or after saving).
@@ -555,7 +574,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 		"sessions": s.C.Sessions(), "session_choices": map[string]any{"idle_minutes": core.SessionIdleChoices, "max_hours": core.SessionMaxChoices},
 		"public_key": s.publicKey(), "key_fingerprint": sshx.Fingerprint(s.publicKey()),
 		"system": map[string]any{"version": s.C.Opt.Version, "data_dir": dataDir, "hostname": host,
-			"fingerprint": s.Opt.Fingerprint, "tls": s.Opt.Secure, "demo": s.C.Opt.Demo, "time_zone": time.Now().Format("MST -07:00")},
+			"fingerprint": s.Opt.Fingerprint, "tls": s.Opt.Secure, "cert_untrusted": s.Opt.CustomPinned, "demo": s.C.Opt.Demo, "time_zone": time.Now().Format("MST -07:00")},
 	})
 }
 
@@ -564,6 +583,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &set) {
 		return
 	}
+	before := s.C.Settings().Online
 	errs, err := s.C.SaveSettings(set)
 	if err != nil {
 		internalErr(w, "settings", err)
@@ -572,7 +592,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if fieldErrs(w, errs) {
 		return
 	}
-	s.C.RefreshRisk()
+	if s.C.Settings().Online != before {
+		s.C.RefreshRisk()
+	}
 	ok(w)
 }
 
@@ -702,6 +724,13 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, b.File, time.Time{}, f)
 }
 
+// Successful registrations per hour (in all: Server.regs). A rollout of some hundred clients behind
+// one address fits in.
+const (
+	regPerIP    = 300
+	regPerAgent = 5
+)
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	if s.limited(ip) {
@@ -712,7 +741,22 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if !decodeLimit(w, r, &req, 64<<10) {
 		return
 	}
+	// The key is known to everybody who installs agents. The same machine again and again is no
+	// installation either; every time writes an event and queues a scan.
+	machine := strings.TrimSpace(req.AgentID)
+	if m := []rune(machine); len(m) > 128 { // as RegisterAgent shortens it
+		machine = string(m[:128])
+	}
+	undo, free := s.regs.take(time.Now(), quotaKey{"ip:" + limKey(ip), regPerIP}, quotaKey{"agent:" + machine, regPerAgent})
+	if !free {
+		w.Header().Set("Retry-After", "3600")
+		writeErr(w, http.StatusTooManyRequests, "Zu viele Anmeldungen von Clients in der letzten Stunde. Bitte später erneut versuchen.")
+		return
+	}
 	res, err := s.C.RegisterAgent(req)
+	if err != nil {
+		undo()
+	}
 	if errors.Is(err, core.ErrBadKey) {
 		s.failed(ip)
 		writeErr(w, http.StatusUnauthorized, err.Error())
@@ -740,8 +784,12 @@ func (s *Server) agentAuth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		id, err := s.C.St.AgentHost(strings.TrimSpace(tok))
-		if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusUnauthorized, "Token ungültig.")
+			return
+		}
+		if err != nil {
+			unavailable(w, "agent token", err)
 			return
 		}
 		release, ok := s.agentTake(id)

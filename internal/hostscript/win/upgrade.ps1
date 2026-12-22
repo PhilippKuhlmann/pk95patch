@@ -54,8 +54,9 @@ if ($selWG.Count -gt 0) {
 		Log "winget: $($g.id) $($g.current) → $($g.new) …"
 		if ($PkTest) { Add-Content -Encoding UTF8 (Join-Path $PkTest 'winget.log') $g.id; $code = 0 }
 		else {
-			& $w upgrade --id $g.id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | ForEach-Object { Log ([string]$_) }
-			$code = $LASTEXITCODE
+			$global:LASTEXITCODE = 1 # stays when winget does not even start
+			& { $ErrorActionPreference = 'Continue'; & $w upgrade --id $g.id --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 } | ForEach-Object { Log ([string]$_) }
+			$code = $global:LASTEXITCODE
 		}
 		if ($code -ne 0) { Log "Fehlgeschlagen: winget $($g.id) (Code $code)"; $rc = 1 }
 	}

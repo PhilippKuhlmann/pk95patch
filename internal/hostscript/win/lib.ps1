@@ -10,7 +10,8 @@ $PkTest = $env:PK95_TEST_WIN
 function Sec([string]$name) { [Console]::Out.Write("`n@@$name`n") }
 function Out-Line([string]$s) { [Console]::Out.Write("$s`n") }
 function Log([string]$s) { [Console]::Error.WriteLine($s) }
-function Fixture([string]$name) { Get-Content -Raw -Encoding UTF8 (Join-Path $PkTest $name) | ConvertFrom-Json }
+# (through a variable: PowerShell 5.1 passes a JSON list on as one object)
+function Fixture([string]$name) { $v = Get-Content -Raw -Encoding UTF8 (Join-Path $PkTest $name) | ConvertFrom-Json; $v }
 # Clean: one field of a tab-separated line ("-" when empty; no tabs, line breaks or "|")
 function Clean($s) {
 	if ($null -eq $s) { return '-' }
@@ -123,6 +124,9 @@ function Pk-WUSearch {
 
 $WUOrigin = @{ software = 'Windows Update'; definition = 'Defender-Signaturen'; driver = 'Treiber'; feature = 'Feature-Upgrade' }
 
+# Programs with redirected stderr run with $ErrorActionPreference 'Continue': under 'Stop'
+# PowerShell 5.1 ends the script at the first line they write there.
+
 # Pk-Winget: path of winget.exe ($null when missing; the service runs as SYSTEM)
 function Pk-Winget {
 	if ($PkTest) {
@@ -142,7 +146,7 @@ function Pk-WingetUpgrades {
 	$w = Pk-Winget
 	if (-not $w) { return @() }
 	if ($PkTest) { $text = Get-Content -Raw -Encoding UTF8 (Join-Path $PkTest 'winget.txt') }
-	else { $text = (& $w upgrade --include-unknown --accept-source-agreements --disable-interactivity 2>$null | Out-String) }
+	else { $text = (& { $ErrorActionPreference = 'Continue'; & $w upgrade --include-unknown --accept-source-agreements --disable-interactivity 2>$null } | Out-String) }
 	$lines = @($text -split "`n" | ForEach-Object { ($_ -split "`r")[-1].TrimEnd() })
 	$sep = -1
 	for ($i = 1; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{10,}$') { $sep = $i; break } }

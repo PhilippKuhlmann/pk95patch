@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # PK95 Patch - agent installer for Linux (amd64, arm64) with systemd.
 # The web UI shows the complete command (with key, checksums and pin) under "Agents":
-#   curl -fsSL {{.ServerURL}}/agent/install.sh | $(command -v sudo) bash -s -- --key KEY --sha256-amd64 ... --sha256-arm64 ...
+#   { echo "PK95PATCH_KEY='KEY'"; curl -fsSL {{.ServerURL}}/agent/install.sh; } | $(command -v sudo) bash -s -- --sha256-amd64 ... --sha256-arm64 ...
+# (--key KEY works too, but every user of the machine can read a command line)
 # Agent version on the server: {{.Version}}
 set -euo pipefail
 
@@ -19,7 +20,7 @@ main() {
 	local fingerprint={{shq .Fingerprint}}
 	# base64 SHA-256 of the server's public key: curl accepts only this server (--pinnedpubkey).
 	local pin={{shq .PubKeyPin}}
-	local key="" sha_amd64="" sha_arm64=""
+	local key="${PK95PATCH_KEY:-}" sha_amd64="" sha_arm64=""
 	while [ $# -gt 0 ]; do
 		case "$1" in
 		--key) need_value $# "$1"; key="$2"; shift 2 ;;

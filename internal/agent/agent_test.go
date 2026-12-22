@@ -154,6 +154,7 @@ func TestSelfUpdate(t *testing.T) {
 	check("foreign path", release(key, "9.9.9", "/../etc/passwd", good), true, "old")
 	check("does not start", release(key, "9.9.9", "/agent/download/linux/broken", broken), true, "old")
 	check("missing", release(key, "9.9.9", "/agent/download/linux/none", good), true, "old")
+	check("another version than offered", release(key, "9.9.8", pathGood, good), true, "old")
 	// without a protected connection the agent installs nothing
 	cfg := a.Cfg
 	for _, c := range []Config{{Server: "http://patch.example.de"}, {Server: "https://patch.example.de", Insecure: true}, {Server: "http://127.0.0.1:8443"}, {Server: "http://localhost:8443"}} {

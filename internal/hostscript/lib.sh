@@ -106,7 +106,9 @@ pk_fetch_failed() {
 }
 
 # pk_apt_retry cmd…: pk_run; after a download error refresh the lists and try again – twice,
-# two minutes apart (PK95_TEST_RETRY_WAIT: tests only)
+# two minutes apart (PK95_TEST_RETRY_WAIT: tests only). pk_recheck (a command, "" = none) must
+# agree before each new try: with the new lists apt may plan something else (exit code 4).
+pk_recheck=""
 pk_apt_retry() {
 	pk_run "$@"
 	prc=$?
@@ -116,16 +118,49 @@ pk_apt_retry() {
 		log "Download fehlgeschlagen (Paketspiegel wird gerade aktualisiert?) – neuer Versuch $ptry/2 in ${PK95_TEST_RETRY_WAIT:-120} Sekunden."
 		sleep "${PK95_TEST_RETRY_WAIT:-120}"
 		apt-get -q -o DPkg::Lock::Timeout=600 update </dev/null >&2 2>&1
+		if [ -n "$pk_recheck" ] && ! $pk_recheck; then return 4; fi
 		pk_run "$@"
 		prc=$?
 	done
 	return $prc
 }
 
-# Newest installed kernel version (for the reboot check when the distribution has no marker).
-# find, not a glob: the upgrade script runs with "set -f".
+# pk_newest_kernel RUNNING: the newest installed kernel of the same flavour as the running one
+# (for the reboot check when the distribution has no marker). Flavour: what follows the version,
+# "amd64", "cloud-amd64", "rpi-2712", "pve", on Red Hat "+rt" – a cloud or realtime kernel next to
+# the normal one never starts, and would ask for a restart for ever.
+# find, not a glob: the upgrade script runs with "set -f". PK95_TEST_BOOT: tests only.
 pk_newest_kernel() {
-	find /boot -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sed 's|^/boot/vmlinuz-||' | grep -v -e rescue -e '\.old$' | sort -V | tail -n 1
+	find "${PK95_TEST_BOOT:-/boot}" -maxdepth 1 -name 'vmlinuz-*' 2>/dev/null | sed 's|.*/vmlinuz-||' | grep -v -e rescue -e '\.old$' |
+		awk -v run="$1" 'function flavour(v, f) {
+				f = v
+				sub(/^[0-9][^-]*(-[0-9][^-]*)*/, "", f)
+				if (f == "" && match(v, /\+[a-z0-9_]+$/)) f = substr(v, RSTART)
+				return f
+			}
+			flavour($0) == flavour(run)' | sort -V | tail -n 1
+}
+
+# pk_kernel_tried NEWEST: did a restart by PK95 Patch already happen for this kernel, and the host
+# came up with the same old one (pinned version, other boot order)? Another restart changes nothing.
+pk_kernel_tried() {
+	[ -f "$pk_statedir/kernel" ] && pk_state_ok || return 1
+	read -r pkb pko pkn <"$pk_statedir/kernel"
+	[ "$pkb" != "$(pk_bootid)" ] && [ "$pko" = "$(uname -r)" ] && [ "$pkn" = "$1" ]
+}
+
+# pk_pkg_locked: is dpkg or rpm working right now (write lock in /proc/locks, compared by inode)?
+# PK95_TEST_LOCKS (tests only): a directory with proc/locks and the lock files.
+pk_pkg_locked() {
+	plk=${PK95_TEST_LOCKS:-${PK95_TEST_PATH:+/nonexistent}}
+	[ -r "$plk/proc/locks" ] || return 1
+	for plf in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/rpm/.rpm.lock /usr/lib/sysimage/rpm/.rpm.lock; do
+		[ -e "$plk$plf" ] || continue
+		pli=$(ls -di "$plk$plf" | awk '{ print $1 }')
+		# "1: POSIX ADVISORY WRITE pid maj:min:inode …"; waiting ones have "->" in front
+		if awk -v i="$pli" '$4 == "WRITE" { n = split($6, a, ":"); if (a[n] == i) f = 1 } END { exit !f }' "$plk/proc/locks"; then return 0; fi
+	done
+	return 1
 }
 
 # pk_is_proxmox: Proxmox VE or Proxmox Backup Server is installed.
@@ -134,12 +169,17 @@ pk_is_proxmox() {
 	dpkg-query -W -f='${db:Status-Abbrev}\n' pve-manager proxmox-backup-server 2>/dev/null | grep -q '^ii'
 }
 
+# pk_pq CMD…: a Proxmox query, at most 60 seconds
+pk_pq() { if have timeout; then timeout 60 "$@" 2>/dev/null; else "$@" 2>/dev/null; fi; }
+
 # pk_pve reports Proxmox facts as key=value: product, version, cluster, quorate, running guests.
+# unknown=yes: Proxmox did not answer (e.g. the cluster file system is down) – then the counts of
+# guests and tasks say nothing, and nobody may restart the host because of a "0".
 pk_pve() {
 	sec pve
 	pk_is_proxmox || return 0
 	pvedir=${PK95_TEST_PVE:-/etc/pve} # PK95_TEST_PVE: tests only
-	tasks=0
+	tasks=0 unknown=""
 	if dpkg-query -W -f='${db:Status-Abbrev}\n' pve-manager 2>/dev/null | grep -q '^ii'; then
 		echo "product=pve"
 		echo "version=$(pveversion 2>/dev/null | sed -n 's|^pve-manager/\([^/ ]*\).*|\1|p')"
@@ -150,8 +190,12 @@ pk_pve() {
 			echo "quorate=$(printf '%s\n' "$pvst" | awk '/^Quorate:/ { print tolower($2) }')"
 			if printf '%s\n' "$pvst" | grep -qi qdevice; then echo "qdevice=yes"; fi
 		fi
-		echo "vms=$(qm list 2>/dev/null | awk 'NR > 1 && $3 == "running"' | wc -l | tr -d ' ')"
-		echo "cts=$(pct list 2>/dev/null | awk 'NR > 1 && $2 == "running"' | wc -l | tr -d ' ')"
+		# an empty /etc/pve: the cluster file system is not mounted
+		[ -n "$(ls -A "$pvedir" 2>/dev/null)" ] || unknown=yes
+		pvo=$(pk_pq qm list) || unknown=yes
+		echo "vms=$(printf '%s\n' "$pvo" | awk 'NR > 1 && $3 == "running"' | wc -l | tr -d ' ')"
+		pvo=$(pk_pq pct list) || unknown=yes
+		echo "cts=$(printf '%s\n' "$pvo" | awk 'NR > 1 && $2 == "running"' | wc -l | tr -d ' ')"
 		echo "ha=$(ha-manager status 2>/dev/null | grep -c '^service ')"
 		echo "replication=$(pvesr list 2>/dev/null | awk 'NR > 1' | wc -l | tr -d ' ')"
 		if [ -f "$pvedir/ceph.conf" ]; then
@@ -159,7 +203,8 @@ pk_pve() {
 			echo "ceph_health=$(pk_ceph_health)"
 		fi
 		# running tasks of this node (backups, migrations, replication …); open consoles do not count
-		n=$(pvenode task list --source active --output-format json 2>/dev/null | grep -o '"type" *: *"[^"]*"' |
+		pvo=$(pk_pq pvenode task list --source active --output-format json) || unknown=yes
+		n=$(printf '%s\n' "$pvo" | grep -o '"type" *: *"[^"]*"' |
 			grep -cvE 'vncproxy|vncshell|spiceproxy|spiceshell|termproxy')
 		tasks=$((tasks + ${n:-0}))
 	else
@@ -169,10 +214,12 @@ pk_pve() {
 	if dpkg-query -W -f='${db:Status-Abbrev}\n' proxmox-backup-server 2>/dev/null | grep -q '^ii'; then
 		echo "pbs=yes"
 		# running backups, restores, verify, sync, prune and garbage collection
-		n=$(proxmox-backup-manager task list --output-format json 2>/dev/null | grep -o '"worker_type" *: *"[^"]*"' | grep -cv termproxy)
+		pvo=$(pk_pq proxmox-backup-manager task list --output-format json) || unknown=yes
+		n=$(printf '%s\n' "$pvo" | grep -o '"worker_type" *: *"[^"]*"' | grep -cv termproxy)
 		tasks=$((tasks + ${n:-0}))
 	fi
 	echo "tasks=$tasks"
+	if [ -n "$unknown" ]; then echo "unknown=yes"; fi
 	if [ "$(pk_pve_product)" = pve ]; then
 		pk_pvenodes
 		pk_guests
@@ -329,11 +376,17 @@ pk_reboot() {
 		;;
 	esac
 	if [ $need = no ]; then
-		newest=$(pk_newest_kernel)
+		newest=$(pk_newest_kernel "$(uname -r)")
 		if [ -n "$newest" ] && [ "$newest" != "$(uname -r)" ]; then
 			# only when the running kernel is older than the newest installed one
 			first=$(printf '%s\n%s\n' "$newest" "$(uname -r)" | sort -V | tail -n 1)
-			[ "$first" = "$newest" ] && need=kernel
+			if [ "$first" = "$newest" ]; then
+				if pk_kernel_tried "$newest"; then
+					log "Kernel $newest ist installiert, der Client startet aber weiter mit $(uname -r) (festgelegte Version oder andere Startreihenfolge) – kein weiterer Neustart nötig."
+				else
+					need=kernel
+				fi
+			fi
 		fi
 	fi
 	echo "$need"
@@ -831,9 +884,25 @@ pk_app_roots() {
 
 pk_owner() { ls -ld "$1" 2>/dev/null | awk 'NR == 1 { print $3 }'; }
 
+# pk_acl_open PATH [find options]: do ACLs let further users or groups write to something below
+# PATH? They show as "group write" (the mask), whoever that group is, so only such entries are
+# looked at. Without getfacl every ACL on them counts.
+pk_acl_open() {
+	if have timeout; then pto="timeout -k 5 60"; else pto=; fi
+	if have getfacl; then
+		# shellcheck disable=SC2086
+		{ $pto find "$@" ! -type l -perm -020 -exec getfacl -cpns {} + 2>/dev/null; pk_acl_end $?; } | grep -Eq '^(user|group):[^:]+:.w'
+	else
+		# shellcheck disable=SC2086
+		{ $pto find "$@" ! -type l -perm -020 -exec ls -ldn {} + 2>/dev/null; pk_acl_end $?; } | grep -Eq '^(.{10}[+]|user:)'
+	fi
+}
+pk_acl_end() { case $1 in 124 | 137) echo "user:timeout:rwx" ;; esac; } # not finished: counts as open
+
 # pk_trusted PATH: only root or the user ptu (primary group ptg) decides what is there.
 # Directories with the sticky bit are fine: nobody can replace entries of others in them.
 pk_trusted() {
+	ptp=$1
 	# shellcheck disable=SC2046
 	set -- $(ls -ldn "$1" 2>/dev/null | awk 'NR == 1 { print $1, $3, $4 }')
 	[ $# -eq 3 ] || return 1
@@ -841,19 +910,27 @@ pk_trusted() {
 	case $1 in
 	l* | d????????[tT]*) return 0 ;; # a link: its owner chose the target
 	????????w*) return 1 ;;          # writable for everyone
-	?????w*) [ "$3" = 0 ] || [ "$3" = "$ptg" ] || return 1 ;; # group write: only root's or the owner's group
+	?????w*) # group write: only root's or the owner's group, and no ACL for others
+		[ "$3" = 0 ] || [ "$3" = "$ptg" ] || return 1
+		! pk_acl_open "$ptp" -maxdepth 0 || return 1
+		;;
 	esac
 	return 0
 }
 
-# pk_app_safe DIR REF ENTRY…: may the code in DIR run as the owner of DIR/REF? Every directory
-# from / to DIR (no links) and the entries must pass pk_trusted. Otherwise a local user could
-# point parts of an installation of their own to someone else's and run code as that user.
+# pk_app_safe USER DIR REF ENTRY…: may the code in DIR run as USER, the owner of DIR/REF? Every
+# directory from / to DIR (no links) and the entries must pass pk_trusted. Otherwise a local user
+# could point parts of an installation of their own to someone else's and run code as that user.
+# USER is what the caller hands to pk_as: checked against that very user, not against whoever owns
+# DIR/REF by now – a link swapped between two looks would give the one's code the other's rights.
+# After the check nobody else can swap anything either: from / downwards each directory belongs
+# to root or USER, and its entries are theirs alone.
 pk_app_safe() {
+	ptu=$(id -u "$1" 2>/dev/null)
+	ptg=$(id -g "$1" 2>/dev/null)
+	shift
 	pap=$1
-	ptu=$(ls -ldn "$1/$2" 2>/dev/null | awk 'NR == 1 { print $3 }')
-	[ -n "$ptu" ] || return 1
-	ptg=$(id -g "$(pk_owner "$1/$2")" 2>/dev/null)
+	[ -n "$ptu" ] && [ "$ptu" = "$(ls -ldn "$1/$2" 2>/dev/null | awk 'NR == 1 { print $3 }')" ] || return 1
 	shift
 	pk_trusted / || return 1
 	pac=
@@ -871,22 +948,29 @@ pk_app_safe() {
 
 # pk_tree_safe DIR: the application loads code from anywhere below DIR (plugins, themes, apps):
 # everything there must belong to root or the owner ptu and be writable by nobody else (group
-# write only for root's or the owner's group, world write only on sticky directories). Uploads
-# and Nextcloud's data are not code. A tree too big to check in a minute counts as unsafe.
+# write only for root's or the owner's group, no ACLs for others). Sticky directories writable for
+# everyone do not pass here: anybody could add a plugin after the check. Uploads and Nextcloud's
+# data are not code. A tree too big to check in a minute counts as unsafe.
 pk_tree_safe() {
 	ptd=$1
 	ptf=$(mktemp) || return 1
 	if have timeout; then set -- timeout -k 5 60; else set --; fi
 	"$@" find "$ptd" -xdev \( -path "$ptd/wp-content/uploads" -o -path "$ptd/data" \) -prune -o \
-		\( \( ! -user 0 ! -user "$ptu" \) -o \( -perm -002 ! -type l ! \( -type d -perm -1000 \) \) -o \
+		\( \( ! -user 0 ! -user "$ptu" \) -o \( -perm -002 ! -type l \) -o \
 		\( -perm -020 ! -type l ! -group 0 ! -group "${ptg:-0}" \) \) -print -quit >"$ptf" 2>/dev/null
 	ptr=$?
 	ptb=$(head -n 1 "$ptf")
 	rm -f "$ptf"
-	[ -z "$ptb" ] && [ $ptr -ne 124 ] && [ $ptr -ne 137 ]
+	[ -z "$ptb" ] && [ $ptr -ne 124 ] && [ $ptr -ne 137 ] || return 1
+	! pk_acl_open "$ptd" -xdev \( -path "$ptd/wp-content/uploads" -o -path "$ptd/data" \) -prune -o
 }
-pk_wp_safe() { pk_app_safe "$1" wp-includes wp-includes/version.php wp-load.php wp-settings.php wp-config.php ../wp-config.php; }
-pk_nc_safe() { pk_app_safe "$1" config/config.php config occ console.php version.php lib core 3rdparty apps updater updater/updater.phar; }
+# pk_wp_safe USER DIR. Without a wp-config.php WordPress takes the one in the directory above:
+# there nobody may be able to add it later.
+pk_wp_safe() {
+	[ -e "$2/wp-config.php" ] || [ -e "$2/../wp-config.php" ] || [ -z "$(find "$2/.." -maxdepth 0 -perm -002)" ] || return 1
+	pk_app_safe "$1" "$2" wp-includes wp-includes/version.php wp-load.php wp-settings.php wp-config.php ../wp-config.php
+}
+pk_nc_safe() { pk_app_safe "$1" "$2" config/config.php config occ console.php version.php lib core 3rdparty apps updater updater/updater.phar; }
 
 # pk_head FILE: the beginning of a regular file. The files belong to local users: no waiting for
 # a named pipe, no endless device.
@@ -923,15 +1007,50 @@ pk_as() {
 	"$@"
 }
 
-# pk_ask SECONDS CMD…: the output of a query. Through a file: a process left behind that keeps
-# the output open must not block the script.
+# pk_cap BYTES CMD…: at most BYTES (rounded up; twice that with a sh that counts in KB) of CMD's
+# output into the file stdout points to; the rest is read and thrown away. The code of a site must
+# not fill root's disk, and never gets one of our files to write to. A process it leaves behind
+# with the output open must not block the script: reading ends 5 seconds after CMD. The limit is a
+# file size limit on cat, not "head -c": head keeps output in its buffer, which would be lost then.
+pk_cap() {
+	pcn=$((($1 + 511) / 512))
+	shift
+	pcd=$(mktemp -d) && mkfifo -m 600 "$pcd/p" || return 1
+	{ (ulimit -c 0; ulimit -f "$pcn"; exec cat); cat >/dev/null; } <"$pcd/p" 2>/dev/null &
+	pcp=$!
+	"$@" >"$pcd/p"
+	pcr=$?
+	( # ends itself on TERM: bash would report a killed job
+		trap 'exit 0' TERM
+		sleep 5 &
+		wait $!
+		kill "$pcp"
+	) >/dev/null 2>&1 </dev/null &
+	pcw=$!
+	wait "$pcp" 2>/dev/null
+	kill "$pcw" 2>/dev/null
+	rm -rf "$pcd"
+	return $pcr
+}
+pk_errout() { "$@" 2>&1; }
+
+# pk_site CMD…: pk_run for the code of a site – at most 4 MB of log
+pk_site() {
+	pk_run pk_cap 4194304 pk_errout "$@"
+	psr=$?
+	rm -f "$pk_lastlog" # often in a subshell: the EXIT trap does not know this file
+	pk_lastlog=""
+	return $psr
+}
+
+# pk_ask SECONDS CMD…: the output of a query, at most 64 KB. Through a file, for the same reason.
 pk_ask() {
 	PK_TO=$1
 	shift
 	pqf=$(mktemp) || return 1
-	"$@" >"$pqf" 2>/dev/null </dev/null
+	pk_cap 65536 "$@" >"$pqf" 2>/dev/null </dev/null
 	pqr=$?
-	head -c 65536 "$pqf"
+	cat "$pqf"
 	rm -f "$pqf"
 	return $pqr
 }
@@ -981,7 +1100,7 @@ pk_app_wp() {
 	awn= awpl= awth= awnote= awname=
 	if [ -z "$awo" ] || [ "$awo" = root ]; then
 		awnote=root
-	elif ! pk_wp_safe "$awp"; then
+	elif ! pk_wp_safe "$awo" "$awp"; then
 		awnote=unsafe
 	elif ! have php; then
 		awnote=nophp
@@ -1010,7 +1129,7 @@ pk_app_nc() {
 	anname=$(pk_head "$anp/config/config.php" | grep "'overwrite.cli.url'" | head -n 1 | awk -F"'" '{ print $4 }')
 	if [ -z "$ano" ] || [ "$ano" = root ]; then
 		annote=root
-	elif ! pk_nc_safe "$anp"; then
+	elif ! pk_nc_safe "$ano" "$anp"; then
 		annote=unsafe
 		anname= # config.php may belong to another installation
 	elif pk_head "$anp/config/config.php" | grep -q "'maintenance' *=> *true"; then

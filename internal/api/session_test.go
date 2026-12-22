@@ -14,7 +14,7 @@ import (
 func TestSessionIdle(t *testing.T) {
 	s, c := newServer(t)
 	_ = os.WriteFile(SetupCodePath(c.Opt.DataDir), []byte("ABCD-EFGH\n"), 0o600)
-	w := do(t, s, "POST", "/api/setup", `{"code":"abcd-efgh","username":"admin","password":"0123456789ab"}`, nil)
+	w := do(t, s, "POST", "/api/setup", `{"code":"abcd-efgh","username":"admin","password":"0123456789ab"}`, page)
 	if w.Code != 200 {
 		t.Fatalf("setup: %d %s", w.Code, w.Body)
 	}
@@ -76,7 +76,7 @@ func TestSessionIdle(t *testing.T) {
 	}
 
 	// The policy can be changed, but only to offered values with idle < maximum.
-	ck2 := do(t, s, "POST", "/api/login", `{"username":"admin","password":"0123456789ab"}`, nil).Result().Cookies()[0]
+	ck2 := do(t, s, "POST", "/api/login", `{"username":"admin","password":"0123456789ab"}`, page).Result().Cookies()[0]
 	h := map[string]string{"Cookie": ck2.Name + "=" + ck2.Value, "X-PK95": "1"}
 	for body, want := range map[string]int{`{"idle_minutes":480,"max_hours":8}`: 422, `{"idle_minutes":5,"max_hours":12}`: 422, `{"idle_minutes":30,"max_hours":8}`: 200} {
 		if w := do(t, s, "PUT", "/api/settings/sessions", body, h); w.Code != want {

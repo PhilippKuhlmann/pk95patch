@@ -51,7 +51,7 @@ func (c *Core) ReportData(title string, from, to time.Time, site ...string) repo
 	r := report.Data{Title: title, Instance: c.InstanceName(), From: from, To: to, Created: c.now(), Version: c.Opt.Version,
 		Hosts: t.Hosts, HostsOK: t.OK, SecHosts: t.Security, SecPkgs: t.SecPkgs, RebootHosts: t.Reboot, EOLHosts: t.EOL,
 		Critical: t.Vulns.Critical, High: t.Vulns.High}
-	jobs, err := c.St.JobsCreated(from.Unix(), to.Unix(), []string{model.JobUpgrade, model.JobReboot, model.JobRestart})
+	jobs, err := c.St.JobsEnded(from.Unix(), to.Unix(), []string{model.JobUpgrade, model.JobReboot, model.JobRestart, model.JobRelease, model.JobDocker, model.JobApp})
 	if err != nil {
 		log.Printf("report: %v", err)
 	}
@@ -64,9 +64,10 @@ func (c *Core) ReportData(title string, from, to time.Time, site ...string) repo
 		if failed {
 			r.Failed++
 		}
-		kind := map[string]string{model.JobUpgrade: "Installation", model.JobReboot: "Neustart", model.JobRestart: "Dienste"}[j.Kind]
+		kind := map[string]string{model.JobUpgrade: "Installation", model.JobReboot: "Neustart", model.JobRestart: "Dienste",
+			model.JobRelease: "System-Upgrade", model.JobDocker: "Container", model.JobApp: "Web-Anwendung"}[j.Kind]
 		switch j.Kind {
-		case model.JobUpgrade:
+		case model.JobUpgrade, model.JobRelease:
 			if !failed {
 				r.Upgrades++
 				r.Restarts += restartedIn(j.Summary)
@@ -91,11 +92,7 @@ func (c *Core) ReportData(title string, from, to time.Time, site ...string) repo
 		case model.JobRestart:
 			r.Restarts += restartedIn(j.Summary)
 		}
-		at := j.Ended
-		if at == 0 {
-			at = j.Created
-		}
-		r.Jobs = append(r.Jobs, report.Job{Time: time.Unix(at, 0).In(from.Location()), Host: j.HostName, Kind: kind, Trigger: j.Trigger,
+		r.Jobs = append(r.Jobs, report.Job{Time: time.Unix(j.Ended, 0).In(from.Location()), Host: j.HostName, Kind: kind, Trigger: j.Trigger,
 			Summary: j.Summary, Failed: failed})
 	}
 	stateText := map[string]string{StateOK: "Aktuell", StateUpdates: "Updates offen", StateSecurity: "Sicherheitsupdates", StateError: "Fehler",
@@ -107,7 +104,13 @@ func (c *Core) ReportData(title string, from, to time.Time, site ...string) repo
 		list := changes[h.ID]
 		slices.SortFunc(list, func(a, b model.PkgChange) int { return strings.Compare(a.Name, b.Name) })
 		row := report.Host{Name: h.Name, OS: firstNonEmpty(h.OS, "—"), Policy: h.GroupName, State: firstNonEmpty(stateText[h.State], h.State),
-			Installed: len(list), Open: h.Updates, OpenSec: h.Security, Critical: h.Vulns.Critical, High: h.Vulns.High, Reboot: h.Reboot, Changes: list}
+			Installed: len(list), Open: h.Updates, OpenSec: h.Security, Critical: h.Vulns.Critical, High: h.Vulns.High, Unassessed: !h.Assessed, Reboot: h.Reboot, Changes: list}
+		if !h.Assessed {
+			r.Unassessed++
+		}
+		if h.LastError != "" && h.State == StateSecurity {
+			row.State = stateText[StateError] // the open updates have their own column
+		}
 		switch h.EOL {
 		case vuln.EOLEnded:
 			row.Support = "abgelaufen"
@@ -116,7 +119,7 @@ func (c *Core) ReportData(title string, from, to time.Time, site ...string) repo
 		}
 		r.Servers = append(r.Servers, row)
 		var info []string
-		if h.State == StateError || h.State == StateOffline {
+		if h.failing() {
 			info = append(info, firstNonEmpty(h.LastError, "nicht erreichbar"))
 		}
 		if h.Security > 0 {
@@ -129,6 +132,9 @@ func (c *Core) ReportData(title string, from, to time.Time, site ...string) repo
 		}
 		if n := h.Vulns.Critical + h.Vulns.High; n > 0 {
 			info = append(info, plural(n, "kritische/hohe Lücke", "kritische/hohe Lücken")+" behebbar")
+		}
+		if h.Incomplete {
+			info = append(info, "Sicherheitslücken nicht vollständig abgeglichen")
 		}
 		if len(h.EOLItems) > 0 {
 			info = append(info, "ohne Support: "+strings.Join(h.EOLItems, ", "))
@@ -244,27 +250,32 @@ func (c *Core) SendReport(month string) error {
 	return nil
 }
 
-// maybeReport sends the report of the previous month on the 1st at the digest hour.
+// maybeReport sends the report of the previous month on the 1st at the digest hour, or later in the
+// month when the server or the channel was not available.
 func (c *Core) maybeReport() {
 	n := c.Settings().Notify
 	if !n.Report || !channelsOn(n.Settings) {
 		return
 	}
 	now := c.now()
-	if now.Day() != 1 || now.Hour() != n.DigestHour {
+	due := time.Date(now.Year(), now.Month(), 1, n.DigestHour, 0, 0, 0, now.Location())
+	if now.Before(due) || c.justStarted(now) || due.Unix() < c.reportsFrom(now).Report {
 		return
 	}
-	month := now.AddDate(0, 0, -1).Format("2006-01")
+	month := due.AddDate(0, 0, -1).Format("2006-01")
 	var last string
+	var ml mailing
 	_ = c.St.GetSetting("report_last", &last)
-	if last == month {
+	_ = c.St.GetSetting("report_sent", &ml)
+	if ml.Key != month {
+		ml = mailing{Key: month}
+	}
+	if last == month || ml.Done {
 		return
 	}
-	if err := c.St.SetSetting("report_last", month); err != nil {
-		log.Printf("report: %v", err)
-		return
-	}
-	if err := c.SendReport(month); err != nil {
-		log.Printf("report: %v", err)
-	}
+	c.sendMailing("report_sent", ml, n.Settings, func() (notify.Message, error) { return c.ReportMessage(month) }, func() {}, func() {
+		if err := c.St.SetSetting("report_last", month); err != nil {
+			log.Printf("report: %v", err)
+		}
+	})
 }

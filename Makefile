@@ -1,5 +1,5 @@
 # PK95 Patch – development and release helpers.
-#   make test | vet | fmt | check | build | agents | demo | docker
+#   make test | vet | fmt | check | vuln | build | agents | demo | docker
 
 GO        ?= go
 VERSION   ?= $(patsubst v%,%,$(shell git describe --tags --always --dirty 2>/dev/null || echo dev))
@@ -8,7 +8,7 @@ IMAGE     ?= ghcr.io/philippkuhlmann/pk95patch
 PLATFORMS ?= linux/amd64,linux/arm64
 DOCKER_FLAGS ?=
 
-.PHONY: all test vet fmt check build agents release demo docker clean
+.PHONY: all test vet fmt check vuln build agents release demo docker clean
 
 all: check test build agents
 
@@ -29,6 +29,14 @@ check: vet
 	node --check web/app.js
 	@for f in internal/hostscript/*.sh deploy/*.sh; do sh -n "$$f" || exit 1; done
 
+# Known vulnerabilities that the code really reaches, in the modules and in Go itself. The release
+# is built on the developer machine: go.mod (toolchain) and this check keep an old Go out of it.
+GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@v1.11.0
+vuln:
+	GOBIN="$(CURDIR)/dist" $(GO) install $(GOVULNCHECK)
+	GOOS=linux dist/govulncheck ./...
+	GOOS=windows dist/govulncheck ./cmd/... ./internal/agent/
+
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o pk95patch .
 
@@ -46,7 +54,7 @@ agents:
 # Signed release for the self-update: make release VERSION=0.1.34 NOTES=notes.md → dist/release/.
 # The key stays on the developer machine (pk95patch-release keygen); publishing is a separate step.
 RELEASE_KEY ?= $(HOME)/.config/pk95patch/release.key
-release: check test
+release: check vuln test
 	@echo "$(VERSION)" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { echo "VERSION=X.Y.Z is missing"; exit 1; }
 	rm -rf dist/release
 	$(MAKE) agents VERSION=$(VERSION)

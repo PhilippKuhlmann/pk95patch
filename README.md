@@ -95,7 +95,10 @@ Im Protokoll steht der Einrichtungscode. Zeitzone und Adresse stehen in der `doc
 
 ### Zertifikat und Reverse-Proxy
 
-- **Eigenes Zertifikat:** `cert.pem` und `key.pem` ins Datenverzeichnis legen und neu starten.
+- **Eigenes Zertifikat:** `cert.pem` und `key.pem` ins Datenverzeichnis legen und neu starten. Beide müssen vorhanden sein und
+  zusammengehören, sonst startet der Server nicht. Vertraut der Server dem Zertifikat nicht (z. B. interne CA), merken sich
+  neue Agents genau dieses Zertifikat und verlieren nach dessen Erneuerung den Kontakt. Deshalb zuerst die CA auf Server und
+  Clients hinterlegen, dann die Agents installieren.
 - **Reverse-Proxy** (nginx, Caddy, Traefik …): mit `--proxy --url https://patch.example.de` installieren oder
   `PK95PATCH_NO_TLS=1` und `PK95PATCH_PUBLIC_URL` setzen. Der Proxy muss `X-Forwarded-Proto` und `X-Forwarded-For`
   mitgeben und auf Antworten mindestens 60 Sekunden warten, weil die Agents ihre Verbindung offen halten.
@@ -170,7 +173,10 @@ neuer ist, macht einen Probelauf, tauscht Server und Agent-Dateien aus und start
 Version nicht innerhalb von 90 Sekunden, holt er die bisherige zurück. Während Aufträge laufen, startet kein Update.
 
 Die Datenbank von vorher liegt als `update/before-update.db` im Datenverzeichnis, das vorige Programm unter
-`/var/lib/pk95patch-update/previous`. Programm und Ordner der Agent-Dateien müssen root gehören.
+`/var/lib/pk95patch-update/previous`. Programm und Ordner der Agent-Dateien müssen root gehören, ebenso die Ordner darüber.
+
+Wird der Helfer mitten im Update beendet (z. B. Stromausfall), bringt er es beim nächsten Start zu Ende oder holt die
+bisherige Version zurück. Installationen bis 0.1.43 brauchen dafür einmal `pk95patch update-helper install`.
 
 </details>
 
@@ -240,7 +246,8 @@ make demo
 ```
 
 startet die Demo auf <http://127.0.0.1:18098>, der Einrichtungscode steht in `data/demo/setup-code`. `make test` führt die
-Tests aus, `make check` die statischen Prüfungen. Aufbau und Konventionen: [CLAUDE.md](CLAUDE.md).
+Tests aus, `make check` die statischen Prüfungen und `make vuln` die Suche nach bekannten Lücken in Go und den Bibliotheken.
+Die Go-Version für Builds steht in `go.mod` (`toolchain`). Aufbau und Konventionen: [CLAUDE.md](CLAUDE.md).
 
 <details>
 <summary>Eine Version veröffentlichen</summary>

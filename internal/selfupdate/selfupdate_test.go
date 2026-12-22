@@ -85,6 +85,9 @@ func newHelper(t *testing.T) *Helper {
 	h := &Helper{Version: "1.0.0", Service: "pk95patch.service", Exe: dir + "/bin/pk95patch", DataDir: dir + "/data", AgentDir: dir + "/agents",
 		StartTimeout: 3 * time.Second, StableFor: 300 * time.Millisecond}
 	StateDir, UnitDir = dir+"/state", dir+"/units"
+	oldTop := topDir
+	t.Cleanup(func() { topDir = oldTop })
+	topDir = dir // the directories of the test machine above it do not count
 	for _, d := range []string{"bin", "data/update", "agents", "state", "units", "stub"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -102,6 +105,7 @@ func newHelper(t *testing.T) *Helper {
 	write(dir+"/stub/systemctl", []byte(`#!/bin/sh
 P=`+dir+`/pid
 echo "$*" >> `+dir+`/calls
+if [ -f `+dir+`/kill-$1 ]; then rm `+dir+`/kill-$1; kill -9 $PPID; exit 1; fi
 case "$1" in
 stop) [ -f $P ] && kill $(cat $P) 2>/dev/null; rm -f $P ;;
 start) `+h.Exe+` >/dev/null 2>&1 & echo $! > $P ;;
@@ -302,7 +306,7 @@ func TestSetup(t *testing.T) {
 	svc, _ := os.ReadFile(UnitDir + "/pk95patch-update.service")
 	path, _ := os.ReadFile(UnitDir + "/pk95patch-update.path")
 	if !strings.Contains(string(svc), "ExecStart="+h.Exe+" update-helper run --service pk95patch.service --data "+h.DataDir+" --agents "+h.AgentDir+"\n") ||
-		!strings.Contains(string(path), "PathExists="+h.DataDir+"/update/request.json\n") {
+		!strings.Contains(string(path), "PathExists="+h.DataDir+"/update/request.json\nPathExists="+StateDir+"/unfinished\n") {
 		t.Errorf("units:\n%s\n%s", svc, path)
 	}
 	in.Exe = "/usr/bin/other"

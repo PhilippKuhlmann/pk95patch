@@ -45,7 +45,7 @@ func newDemo(t *testing.T, opt Options) (*Server, *core.Core, string) {
 
 func demoLogin(t *testing.T, s *Server) map[string]string {
 	t.Helper()
-	w := do(t, s, "POST", "/api/login", `{"username":"demo","password":"pk95-demo-2026"}`, nil)
+	w := do(t, s, "POST", "/api/login", `{"username":"demo","password":"pk95-demo-2026"}`, page)
 	if w.Code != http.StatusOK {
 		t.Fatalf("login: %d %s", w.Code, w.Body)
 	}
@@ -240,6 +240,7 @@ func behind(t *testing.T, s *Server, peer, xff, password string) int {
 	t.Helper()
 	r := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"username":"demo","password":"`+password+`"}`))
 	r.RemoteAddr = peer + ":4711"
+	r.Header.Set("X-PK95", "1")
 	if xff != "" {
 		r.Header.Set("X-Forwarded-For", xff)
 	}

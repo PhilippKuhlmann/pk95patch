@@ -1,6 +1,7 @@
 package core
 
 import (
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ func (c *Core) Freezes() []model.Freeze {
 		c.mu.Unlock()
 		return out
 	}
+	gen := c.freezeGen
 	c.mu.Unlock()
 	list, _ := store.List[model.Freeze](c.St, kindFreeze)
 	today := c.now().Format("2006-01-02")
@@ -50,7 +52,9 @@ func (c *Core) Freezes() []model.Freeze {
 		return out[i].From < out[j].From
 	})
 	c.mu.Lock()
-	c.freezes = out
+	if c.freezeGen == gen { // else a period was saved or removed meanwhile: this list may lack it
+		c.freezes = out
+	}
 	c.mu.Unlock()
 	return append([]model.Freeze(nil), out...)
 }
@@ -111,12 +115,51 @@ func (c *Core) SaveFreeze(f model.Freeze, by string) (model.Freeze, map[string]s
 		return f, errs, nil
 	}
 	f.ID, f.Created, f.By = NewID(), c.now().Unix(), by
-	if err := c.St.Put(kindFreeze, f.ID, f); err != nil {
+	// under jobMu: a policy job is either queued before (and withdrawn here) or sees the freeze
+	c.jobMu.Lock()
+	err := c.St.Put(kindFreeze, f.ID, f)
+	n := 0
+	if err == nil {
+		c.resetFreezes()
+		n = c.cancelFrozen(f)
+	}
+	c.jobMu.Unlock()
+	if err != nil {
 		return f, nil, err
 	}
-	c.resetFreezes()
-	c.Event("info", freezeScopeName(c, f), "Sperrzeit eingetragen", freezeText(f)+" – von "+by)
+	text := freezeText(f) + " – von " + by
+	if n > 0 {
+		text += ". " + plural(n, "wartender Auftrag der Richtlinien", "wartende Aufträge der Richtlinien") + " zurückgezogen."
+	}
+	c.Event("info", freezeScopeName(c, f), "Sperrzeit eingetragen", text)
 	return f, nil, nil
+}
+
+// cancelFrozen withdraws the queued policy jobs that could still start inside the new freeze;
+// scans go on, manual and running jobs are left alone. It returns how many.
+func (c *Core) cancelFrozen(f model.Freeze) int {
+	jobs, err := c.St.Jobs(store.JobFilter{States: []string{model.JobQueued}, Limit: 10000})
+	if err != nil {
+		log.Printf("freeze: queued jobs: %v", err)
+		return 0
+	}
+	now, n := c.now(), 0
+	for _, j := range jobs {
+		if !policyTrigger(j.Trigger) || j.Kind == model.JobScan {
+			continue
+		}
+		last := time.Unix(max(j.Deadline, now.Unix()), 0).In(now.Location()).Format("2006-01-02")
+		if f.From > last || f.To < now.Format("2006-01-02") {
+			continue
+		}
+		if h, err := c.Host(j.HostID); f.Scope != model.BlockAll && (err != nil || c.policyOf(h).ID != f.Target) {
+			continue
+		}
+		if c.St.CancelJob(j.ID, "Zurückgezogen: Sperrzeit eingetragen") == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // DeleteFreeze removes a freeze period.
@@ -136,6 +179,7 @@ func (c *Core) DeleteFreeze(id, by string) error {
 func (c *Core) resetFreezes() {
 	c.mu.Lock()
 	c.freezes = nil
+	c.freezeGen++
 	c.mu.Unlock()
 }
 
@@ -159,6 +203,7 @@ func freezeScopeName(c *Core, f model.Freeze) string {
 		if g, err := c.Group(f.Target); err == nil {
 			return "Richtlinie " + g.Name
 		}
+		return "Gelöschte Richtlinie"
 	}
 	return "Alle Clients"
 }

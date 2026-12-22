@@ -74,12 +74,16 @@ func SetupPublic(ctx context.Context, c *core.Core) error {
 	return ctx.Err()
 }
 
-// idle waits until no job is left.
+// idle waits until no job is left and the last scan of every host is in its state: a job ends
+// first, its report is stored a moment later.
 func idle(ctx context.Context, c *core.Core) error {
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); {
 		open, err := c.St.Jobs(store.JobFilter{States: []string{model.JobQueued, model.JobRunning}, Limit: 1})
-		if err != nil || len(open) == 0 {
+		if err != nil {
 			return err
+		}
+		if len(open) == 0 && stored(c) {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -88,6 +92,16 @@ func idle(ctx context.Context, c *core.Core) error {
 		}
 	}
 	return fmt.Errorf("the scans of the sample hosts did not end")
+}
+
+func stored(c *core.Core) bool {
+	for _, h := range c.Hosts() {
+		last, err := c.St.Jobs(store.JobFilter{HostID: h.ID, Kinds: []string{model.JobScan}, States: []string{model.JobOK}, Limit: 1})
+		if err != nil || len(last) > 0 && c.State(h.ID).InvJob < last[0].ID {
+			return false
+		}
+	}
+	return true
 }
 
 // muster moves a host to the sample company: muster.example instead of the names of the

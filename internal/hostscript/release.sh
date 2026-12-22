@@ -28,6 +28,22 @@ if pk_is_proxmox; then
 	fail "Proxmox-Server werden mit den Werkzeugen von Proxmox aktualisiert (pve8to9 bzw. pbs3to4 und Anleitung im Proxmox-Wiki)."
 fi
 
+# pk_rel_backup: copy the package sources to $bk. Without a complete copy nothing starts: the
+# way back (restore) replaces the sources with it.
+pk_rel_backup() {
+	bk=$bkroot/pk95patch-release-$(date +%Y%m%d-%H%M%S)
+	bkok=1
+	mkdir -p "$bk" || bkok=
+	for f in "$etc/apt/sources.list" "$etc/apt/sources.list.d"; do
+		[ ! -e "$f" ] || cp -a "$f" "$bk/" || bkok=
+	done
+	if [ -z "$bkok" ]; then
+		pk_facts
+		fail "Abgebrochen: Die Paketquellen ließen sich nicht nach $bk sichern (Platz auf /var prüfen). Nichts geändert."
+	fi
+	log "Paketquellen gesichert: $bk"
+}
+
 # pk_rel_files: package sources that name the old release (outside comments)
 pk_rel_files() {
 	for f in "$etc/apt/sources.list" "$etc"/apt/sources.list.d/*.list "$etc"/apt/sources.list.d/*.sources; do
@@ -78,10 +94,7 @@ if [ "$osid" = ubuntu ]; then
 		;;
 	upgrade)
 		opts="-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
-		bk=$bkroot/pk95patch-release-$(date +%Y%m%d-%H%M%S)
-		mkdir -p "$bk"
-		cp -a "$etc/apt/sources.list" "$etc/apt/sources.list.d" "$bk/" 2>/dev/null
-		log "Paketquellen gesichert: $bk"
+		pk_rel_backup
 		log "1/2 Aktuellen Stand von $PK95_FROM installieren …"
 		pk_refresh >/dev/null
 		# shellcheck disable=SC2086
@@ -155,14 +168,13 @@ check)
 upgrade)
 	export DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none NEEDRESTART_SUSPEND=1 UCF_FORCE_CONFFOLD=1
 	opts="-q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
-	bk=$bkroot/pk95patch-release-$(date +%Y%m%d-%H%M%S)
-	mkdir -p "$bk"
-	cp -a "$etc/apt/sources.list" "$etc/apt/sources.list.d" "$bk/" 2>/dev/null
+	pk_rel_backup
 	dpkg --get-selections >"$bk/selections" 2>/dev/null
-	log "Paketquellen gesichert: $bk"
 	restore() {
-		rm -rf "$etc/apt/sources.list.d"
-		cp -a "$bk/sources.list.d" "$etc/apt/" 2>/dev/null
+		if [ -d "$bk/sources.list.d" ]; then
+			rm -rf "$etc/apt/sources.list.d"
+			cp -a "$bk/sources.list.d" "$etc/apt/"
+		fi
 		if [ -f "$bk/sources.list" ]; then cp -a "$bk/sources.list" "$etc/apt/sources.list"; fi
 		apt-get -q update >/dev/null 2>&1 </dev/null
 		log "Paketquellen zurückgesetzt."

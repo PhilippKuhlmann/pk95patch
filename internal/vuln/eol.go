@@ -46,6 +46,7 @@ func rawString(r json.RawMessage) string {
 type EOLClient struct {
 	Base string // default https://endoflife.date
 	HTTP *http.Client
+	service
 }
 
 // Product loads all cycles of a product.
@@ -59,8 +60,7 @@ func (c *EOLClient) Product(ctx context.Context, product string) ([]EOLCycle, er
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "pk95patch")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(ctx, c.HTTP, req, "endoflife.date "+product)
 	if err != nil {
 		return nil, err
 	}

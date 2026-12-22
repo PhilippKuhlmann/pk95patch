@@ -17,6 +17,8 @@ type Data struct {
 	Version  string
 	// Now: the state when the report was made.
 	Hosts, HostsOK, SecHosts, SecPkgs, RebootHosts, EOLHosts, Critical, High int
+	// Unassessed: clients whose vulnerabilities are not (completely) known.
+	Unassessed int
 	// In the period.
 	Upgrades, Failed, Packages, Reboots, Restarts int
 	Servers                                       []Host
@@ -30,6 +32,7 @@ type Host struct {
 	Installed               int // packages changed in the period
 	Open, OpenSec           int
 	Critical, High          int
+	Unassessed              bool // vulnerabilities not looked up (completely)
 	Reboot                  bool
 	Support                 string // "", "endet bald", "abgelaufen"
 	Changes                 []model.PkgChange
@@ -238,7 +241,7 @@ func Render(r Data) []byte {
 	}
 	d.tiles([][3]string{
 		{fmt.Sprint(r.Packages), "Pakete aktualisiert", plural(r.Upgrades, "Installation", "Installationen")},
-		{fmt.Sprint(r.Failed), "Fehlgeschlagen", "Installationen, Neustarts, Dienste"},
+		{fmt.Sprint(r.Failed), "Fehlgeschlagen", "Aufträge im Zeitraum"},
 		{fmt.Sprint(r.Reboots), "Neustarts", plural(r.Restarts, "Dienst", "Dienste") + " neu gestartet"},
 		{fmt.Sprint(r.Hosts), "Clients", "überwacht"},
 	}, []rgb{cAccent, failColor, cAccent, cBrand})
@@ -251,12 +254,19 @@ func Render(r Data) []byte {
 		}
 		return cGreen
 	}
+	vulnHint, vulnColor := "behebbar", pick(r.Critical+r.High > 0, cRed)
+	if r.Unassessed > 0 {
+		vulnHint = fmt.Sprintf("behebbar · %d nicht abgeglichen", r.Unassessed)
+		if r.Critical+r.High == 0 {
+			vulnColor = cMuted // no green for what nobody checked
+		}
+	}
 	d.tiles([][3]string{
 		{fmt.Sprintf("%d/%d", r.HostsOK, r.Hosts), "Aktuell", "ohne offene Updates und Fehler"},
 		{fmt.Sprint(r.SecHosts), "Mit Sicherheitsupdates", plural(r.SecPkgs, "Paket", "Pakete") + " offen"},
-		{fmt.Sprint(r.Critical + r.High), "Kritische/hohe Lücken", "behebbar"},
+		{fmt.Sprint(r.Critical + r.High), "Kritische/hohe Lücken", vulnHint},
 		{fmt.Sprint(r.EOLHosts), "Ohne Support", "Betriebssystem oder Software"},
-	}, []rgb{pick(r.HostsOK < r.Hosts, cAmber), pick(r.SecHosts > 0, cAmber), pick(r.Critical+r.High > 0, cRed), pick(r.EOLHosts > 0, cRed)})
+	}, []rgb{pick(r.HostsOK < r.Hosts, cAmber), pick(r.SecHosts > 0, cAmber), vulnColor, pick(r.EOLHosts > 0, cRed)})
 
 	d.heading("Handlungsbedarf")
 	if len(r.Attention) == 0 {
@@ -282,6 +292,8 @@ func Render(r Data) []byte {
 		vul := "—"
 		if h.Critical+h.High > 0 {
 			vul = fmt.Sprintf("%d / %d", h.Critical, h.High)
+		} else if h.Unassessed {
+			vul = "k. A."
 		}
 		state := cell{text: h.State}
 		switch {

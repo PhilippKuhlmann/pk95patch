@@ -30,18 +30,31 @@ func (s Software) product() Software   { s.Product = true; return s }
 func (s Software) majorOnly() Software { s.MajorOnly = true; return s }
 
 // vendorPkg and vendorVer recognize packages from third-party repositories (deb.sury.org,
-// nginx.org, MySQL/MariaDB/Docker/MongoDB/NodeSource/PGDG/Remi repositories, PPAs). Their
+// nginx.org, MySQL/MariaDB/Redis/Docker/MongoDB/NodeSource/PGDG/Remi repositories, PPAs). Their
 // upstream end of life counts; packages from the distribution's own archive get security
 // fixes from the distribution as long as the distribution release is supported.
 var (
 	vendorPkg = regexp.MustCompile(`^(mysql-community-server|MariaDB-server|docker-ce|mongodb-org-server|php\d\d-php-.*)$`)
 	vendorVer = regexp.MustCompile(`(?i)sury|ppa|pgdg|remi|\.gbp|nodesource|nodistro|` +
-		`~(bookworm|bullseye|buster|trixie|forky|jammy|focal|noble|bionic|oracular|plucky)$|debian\.?\d{1,2}\b|ubuntu\.?\d\d\.\d\d`)
+		`\+maria~|\.ngx$|~(bookworm|bullseye|buster|trixie|forky|jammy|focal|noble|bionic|oracular|plucky|questing|resolute)\d*$|debian\.?\d{1,2}\b|ubuntu\.?\d\d\.\d\d`)
 )
 
 // IsVendor reports whether a package comes from a third-party repository.
 func IsVendor(name, version string) bool {
 	return vendorPkg.MatchString(name) || vendorVer.MatchString(version)
+}
+
+var debRelRe = regexp.MustCompile(`[~+]deb(\d+)u\d`)
+
+// Covered reports whether an empty answer of OSV for eco means "no known vulnerabilities". The
+// distributions only judge their own packages: a package from elsewhere, or one left from the
+// release before (…~deb12u1 on Debian 13), is unknown there – that must not look like a clean one.
+func Covered(eco string, f Found) bool {
+	if f.Vendor {
+		return false
+	}
+	m := debRelRe.FindStringSubmatch(f.SourceVersion)
+	return m == nil || !strings.HasPrefix(eco, "Debian:") || eco == "Debian:"+m[1]
 }
 
 // Catalog lists the software PK95 Patch looks for, in display order. The patterns match the

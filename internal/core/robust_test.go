@@ -30,8 +30,8 @@ func alerts(t *testing.T, c *core.Core, title string) int {
 	return n
 }
 
-// agentHost registers an agent host and answers its first scan with output.
-func agentHost(t *testing.T, c *core.Core, id, output string) string {
+// scannedHost registers an agent host and answers its first scan with output.
+func scannedHost(t *testing.T, c *core.Core, id, output string) string {
 	t.Helper()
 	reg, err := c.RegisterAgent(model.AgentRegister{Key: c.Settings().EnrollKey, AgentID: id, Hostname: id})
 	if err != nil {
@@ -62,7 +62,7 @@ func TestOverdueJob(t *testing.T) {
 	limit := time.Duration(hostscript.Timeout(model.JobUpgrade)) * time.Second
 	start := func(t *testing.T) (*core.Core, string, int64, func(time.Duration)) {
 		c := newCore(t, now)
-		host := agentHost(t, c, "m1", agentScan)
+		host := scannedHost(t, c, "m1", agentScan)
 		at := func(d time.Duration) { c.SetNow(func() time.Time { return now.Add(d) }) }
 		c.Tick() // the server has been running for long
 		j, err := c.Enqueue(host, model.JobUpgrade, model.JobParams{Mode: model.ModeAll}, "test")
@@ -149,7 +149,7 @@ func TestSourcesMissing(t *testing.T) {
 	if none == agentScan {
 		t.Fatal("sample changed")
 	}
-	host := agentHost(t, c, "m1", none)
+	host := scannedHost(t, c, "m1", none)
 	if r, _ := c.Row(host); r.State != core.StateOK {
 		t.Fatalf("complete scan: %s %q", r.State, r.LastError)
 	}
@@ -179,7 +179,7 @@ func TestSourcesMissing(t *testing.T) {
 func TestUpdatesUnknown(t *testing.T) {
 	now := time.Now()
 	c := newCore(t, now)
-	host := agentHost(t, c, "m1", agentScan)
+	host := scannedHost(t, c, "m1", agentScan)
 	c.SetNow(func() time.Time { return now.Add(time.Minute) })
 	_, _ = c.Enqueue(host, model.JobScan, model.JobParams{}, "test")
 	i, k := strings.Index(agentScan, "@@upgradable"), strings.Index(agentScan, "@@reboot")
@@ -227,8 +227,8 @@ func TestRolloutRingWindows(t *testing.T) {
 		return strings.NewReplacer("%OPEN%", open, "%INSTALLED%", installed, "%LOG%", log, "%NOW%", itoa(now.Unix())).Replace(winScan)
 	}
 	const kb = "KB5031364\t-\tverfügbar\t1\tWindows Update\tKB5031364\tCritical\tKumulatives Update"
-	first := agentHost(t, c, "win1", scan(kb, "7-Zip\t23.01\t-\t-\tx86_64", ""))
-	second := agentHost(t, c, "win2", scan(kb, "7-Zip\t23.01\t-\t-\tx86_64", ""))
+	first := scannedHost(t, c, "win1", scan(kb, "7-Zip\t23.01\t-\t-\tx86_64", ""))
+	second := scannedHost(t, c, "win2", scan(kb, "7-Zip\t23.01\t-\t-\tx86_64", ""))
 	if err := c.SetGroup([]string{second}, follow.ID); err != nil {
 		t.Fatal(err)
 	}

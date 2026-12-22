@@ -26,7 +26,7 @@ import (
 //go:embed install.sh.tmpl install.ps1.tmpl
 var templateFS embed.FS
 
-var templates = template.Must(template.New("").Funcs(template.FuncMap{"shq": shQuote, "psq": psQuote}).ParseFS(templateFS, "*.tmpl"))
+var templates = template.Must(template.New("").Funcs(template.FuncMap{"shq": shQuote, "psq": psQuote, "pin": pinPS}).ParseFS(templateFS, "*.tmpl"))
 
 // Binary is one agent build offered for download.
 type Binary struct {
@@ -205,6 +205,20 @@ func InstallScriptPS(p Params) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// pinSourceCS is the certificate check of Windows PowerShell: only the certificate with this
+// SHA-256 is accepted. It has to be compiled code: .NET calls the check on a thread without a
+// PowerShell runspace, where a script block fails ("Unerwarteter Fehler beim Senden"). C# 5 (the
+// compiler of Windows PowerShell 5.1), no single quotes (it stands in a PowerShell string).
+const pinSourceCS = `public static class PK95Pin{static string p;public static System.Net.Security.RemoteCertificateValidationCallback For(string v){p=v;return Check;}` +
+	`public static bool Check(object s,System.Security.Cryptography.X509Certificates.X509Certificate c,System.Security.Cryptography.X509Certificates.X509Chain h,System.Net.Security.SslPolicyErrors e){` +
+	`if(c==null)return false;using(var a=System.Security.Cryptography.SHA256.Create()){return System.BitConverter.ToString(a.ComputeHash(c.GetRawCertData())).Replace("-","")==p;}}}`
+
+// pinPS is the PowerShell statement that defines PK95Pin once per session (the one-liner and
+// install.ps1 run in the same one).
+func pinPS() string {
+	return "if(-not('PK95Pin'-as[type])){Add-Type " + psQuote(pinSourceCS) + "}"
+}
+
 // CommandWindows returns the one-liner for an administrator PowerShell ("" without a build).
 func CommandWindows(p Params, key string, bins []Binary) string {
 	p = p.clean()
@@ -222,7 +236,7 @@ func CommandWindows(p Params, key string, bins []Binary) string {
 	sb.WriteString("[Net.ServicePointManager]::SecurityProtocol='Tls12'; ")
 	if p.Fingerprint != "" {
 		// only the server with this certificate may deliver the installer
-		fmt.Fprintf(&sb, "[Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c)([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($c.GetRawCertData()))-replace'-','')-eq'%s'}; ", strings.ToUpper(p.Fingerprint))
+		fmt.Fprintf(&sb, "%s; [Net.ServicePointManager]::ServerCertificateValidationCallback=[PK95Pin]::For('%s'); ", pinPS(), strings.ToUpper(p.Fingerprint))
 	}
 	fmt.Fprintf(&sb, "& ([scriptblock]::Create((irm %s))) -Key %s", psQuote(p.ServerURL+"/agent/install.ps1"), psQuote(key))
 	for _, arch := range []string{"amd64", "arm64"} {
@@ -263,14 +277,16 @@ func Command(p Params, key string, bins []Binary) string {
 		return ""
 	}
 	var sb strings.Builder
-	sb.WriteString("curl -fsSL")
+	// The key goes ahead of the script through the pipe (echo is built into the shell): the command
+	// line of a process is visible to every user. install.sh still takes --key from older commands.
+	fmt.Fprintf(&sb, "{ echo %s; curl -fsSL", `"PK95PATCH_KEY='`+key+`'"`)
 	if p.Fingerprint != "" {
 		sb.WriteString(" -k")
 	}
 	if p.PubKeyPin != "" {
 		fmt.Fprintf(&sb, " --pinnedpubkey %s", shQuote("sha256//"+p.PubKeyPin))
 	}
-	fmt.Fprintf(&sb, " %s | $(command -v sudo) bash -s -- --key %s", shQuote(p.ServerURL+"/agent/install.sh"), shQuote(key))
+	fmt.Fprintf(&sb, " %s; } | $(command -v sudo) bash -s --", shQuote(p.ServerURL+"/agent/install.sh"))
 	if p.Fingerprint != "" {
 		fmt.Fprintf(&sb, " --fingerprint %s", p.Fingerprint)
 	}

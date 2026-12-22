@@ -167,7 +167,7 @@ func Timeout(kind string) int {
 	case model.JobUpgrade:
 		return 3600
 	case model.JobReboot:
-		return 120
+		return 900 // 5 minutes for a running package manager, 10 for the pre-reboot scripts
 	case model.JobPVE:
 		return 6 * 3600 // migrations of large guests
 	case model.JobRelease:
@@ -746,6 +746,8 @@ type PVEInfo struct {
 	PBS bool `json:"pbs,omitempty"`
 	// Tasks: running Proxmox tasks (backups, verify, sync, migrations …; consoles not counted).
 	Tasks int `json:"tasks"`
+	// Unknown: Proxmox did not answer completely – VMs, CTs and Tasks may be too low.
+	Unknown bool `json:"unknown,omitempty"`
 	// Proxmox VE only: the node name, QDevice, HA resources and replication jobs of the cluster,
 	// Ceph health (ok, noout, warn, err, unknown), the cluster nodes and the guests of this node.
 	Node        string    `json:"node,omitempty"`
@@ -1117,6 +1119,7 @@ func parsePVE(lines []string) *PVEInfo {
 	p := &PVEInfo{Product: kv["product"], Version: kv["version"], Cluster: kv["cluster"], Quorate: kv["quorate"], Ceph: kv["ceph"] == "yes",
 		PBS: kv["pbs"] == "yes" || kv["product"] == "pbs"}
 	p.Tasks, _ = strconv.Atoi(kv["tasks"])
+	p.Unknown = kv["unknown"] == "yes"
 	p.Node, p.QDevice, p.CephHealth = kv["node"], kv["qdevice"] == "yes", kv["ceph_health"]
 	p.HA, _ = strconv.Atoi(kv["ha"])
 	p.Replication, _ = strconv.Atoi(kv["replication"])

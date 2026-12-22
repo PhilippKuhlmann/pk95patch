@@ -23,17 +23,19 @@ const (
 // hashIter is the PBKDF2 iteration count (OWASP 2023: 600 000 for SHA-256). Tests lower it.
 var hashIter = 600_000
 
-func hashPassword(pw string) (string, error) {
+func hashPassword(pw string) (string, error) { return hashWith(pw, hashIter) }
+
+func hashWith(pw string, iter int) (string, error) {
 	salt := make([]byte, hashSalt)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
-	key, err := pbkdf2.Key(sha256.New, pw, salt, hashIter, hashKeyLen)
+	key, err := pbkdf2.Key(sha256.New, pw, salt, iter, hashKeyLen)
 	if err != nil {
 		return "", err
 	}
 	b64 := base64.RawStdEncoding.EncodeToString
-	return fmt.Sprintf("%s$%d$%s$%s", hashScheme, hashIter, b64(salt), b64(key)), nil
+	return fmt.Sprintf("%s$%d$%s$%s", hashScheme, iter, b64(salt), b64(key)), nil
 }
 
 // checkPassword reports whether pw matches a hash made by hashPassword.
