@@ -21,6 +21,12 @@ Zurück zur [README](../README.md).
   zurückhalten, bis sie *n* Tage bekannt sind (installiert wird genau die abgewartete Version; eine seit der Prüfung
   erschienene neuere wartet auf den nächsten Lauf). Pro Fenster einmal: frische Prüfung, dann Installation, dann ggf.
   Neustart und erneute Prüfung. Neue Clients landen in „Standard“ (*Nur melden*).
+- **Lange Installationen:** Nach dem Zeitlimit (Updates 1 Stunde) bricht der Agent einen laufenden Paketmanager nicht ab.
+  Der Auftrag läuft weiter und meldet „Dauert länger als 60 Minuten“, sein Ergebnis zählt auch danach. Meldet sich der Agent
+  15 Minuten nicht mehr, gilt der Auftrag als fehlgeschlagen, spätestens nach 24 Stunden. Sperren, die nur für einen Lauf
+  gelten, hebt die nächste Prüfung auf, wenn der Lauf nicht mehr dazu kam.
+- **Unvollständige Prüfung:** Kann der Paketmanager die Updates nicht berechnen oder eine Paketquelle nicht laden, steht der
+  Client mit dem Grund auf *Fehler*, nie auf *Aktuell*.
 - **Von Hand:** prüfen, Sicherheits-/alle/ausgewählte Updates installieren, neu starten – einzeln oder für
   mehrere Clients auf einmal. apt behält lokale Konfigurationsdateien (`--force-confold`), installiert nur
   Upgrades (`install --only-upgrade`) und entfernt nie Pakete.
@@ -121,7 +127,7 @@ Zurück zur [README](../README.md).
   Zustand oder System mit Zustandsleiste, einzeln oder alle einklappbar; das Kästchen im Gruppenkopf wählt die Gruppe.
 - **Rollout-Ringe**: eine Richtlinie „kommt nach“ einer anderen – sie installiert eine Version erst, wenn sie dort seit
   N Tagen erfolgreich installiert ist (Pakete, die es dort nicht gibt: N Tage nach Erscheinen) – genau diese Version,
-  eine neuere wartet. Schlägt im früheren Ring eine Installation fehl, wartet der spätere.
+  eine neuere wartet. Windows-Updates zählen nach ihrer KB-Nummer. Schlägt im früheren Ring eine Installation fehl, wartet der spätere.
 - **Distributions-Upgrade** (Debian 11 → 12, 12 → 13; von Hand auf der Client-Seite): erst eine Prüfung, die nichts
   ändert (freier Platz, `dpkg --audit`, gesperrte Pakete, ob jede Paketquelle die neue Version anbietet – mit
   temporären Paketlisten getestet), dann das Upgrade: Paketquellen sichern (`/var/backups/pk95patch-release-…`),

@@ -120,6 +120,13 @@ func (h *Helper) install(ctx context.Context, data *os.Root, version string) err
 			return err
 		}
 	}
+	// the agents check the release themselves: its signed description goes next to their files
+	if err := m.Save(stage); err != nil {
+		return err
+	}
+	for _, name := range []string{ManifestFile, SigFile} {
+		files = append(files, swap{filepath.Join(stage, name), filepath.Join(h.AgentDir, name), filepath.Join(prev, name)})
+	}
 	if err := h.step("verify"); err != nil {
 		return err
 	}

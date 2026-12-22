@@ -20,11 +20,14 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 
-# Agent binaries (names: internal/agentdist.FileName).
+# Agent binaries (names: internal/agentdist.FileName). In the image of a release CI puts the signed
+# files of that release into signed-agents/ (ci.yml): agents install only signed updates. Without
+# them the agents are built here and are never updated by the server.
 FROM base AS agents
 ARG VERSION=dev
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
 	set -e; mkdir -p /out/agents; \
+	if [ -f signed-agents/release.json ]; then cp signed-agents/* /out/agents/; exit 0; fi; \
 	for arch in amd64 arm64; do \
 		GOOS=linux GOARCH="$arch" go build -ldflags "-s -w -X main.version=${VERSION}" \
 			-o "/out/agents/pk95patch-agent-linux-${arch}" ./cmd/pk95patch-agent; \

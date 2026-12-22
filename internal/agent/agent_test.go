@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -11,12 +13,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"pk95patch/internal/agentdist"
 	"pk95patch/internal/model"
+	"pk95patch/internal/selfupdate"
 )
 
 func TestHandle(t *testing.T) {
@@ -94,6 +99,21 @@ func TestSelfUpdate(t *testing.T) {
 	}))
 	defer srv.Close()
 	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	pub, key, _ := ed25519.GenerateKey(nil)
+	_, foreign, _ := ed25519.GenerateKey(nil)
+	oldKeys, oldVersion := selfupdate.Keys, Version
+	defer func() { selfupdate.Keys, Version = oldKeys, oldVersion }()
+	selfupdate.Keys, Version = base64.StdEncoding.EncodeToString(pub), "9.0.0"
+	// release describes a signed release with the content b for this platform
+	release := func(k ed25519.PrivateKey, version, path string, b []byte) model.AgentUpdate {
+		m := selfupdate.Manifest{Product: "pk95patch", Version: version, Released: 1, Files: map[string]selfupdate.File{}}
+		for _, n := range append(selfupdate.AgentFiles(), selfupdate.ServerFile("linux", "amd64")) {
+			m.Files[n] = selfupdate.File{SHA256: sum([]byte("another platform")), Size: 1}
+		}
+		m.Files[agentdist.FileName(runtime.GOOS, runtime.GOARCH)] = selfupdate.File{SHA256: sum(b), Size: int64(len(b))}
+		raw, _ := json.Marshal(m)
+		return model.AgentUpdate{Version: version, Path: path, SHA256: sum(b), Manifest: raw, Signature: []byte(selfupdate.Sign(k, raw))}
+	}
 	exe := filepath.Join(t.TempDir(), "pk95patch-agent")
 	_ = os.WriteFile(exe, []byte("old"), 0o755)
 	pin := sha256.Sum256(srv.Certificate().Raw)
@@ -116,18 +136,32 @@ func TestSelfUpdate(t *testing.T) {
 			t.Errorf("%s: temporary file left", name)
 		}
 	}
-	check("wrong checksum", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/good", SHA256: sum(broken)}, true, "old")
-	check("foreign path", model.AgentUpdate{Version: "9.9.9", Path: "/../etc/passwd", SHA256: sum(good)}, true, "old")
-	check("does not start", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/broken", SHA256: sum(broken)}, true, "old")
-	check("missing", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/none", SHA256: sum(good)}, true, "old")
+	const pathGood = "/agent/download/linux/good"
+	check("unsigned", model.AgentUpdate{Version: "9.9.9", Path: pathGood, SHA256: sum(good)}, true, "old")
+	check("foreign key", release(foreign, "9.9.9", pathGood, good), true, "old")
+	check("another file than signed", release(key, "9.9.9", pathGood, broken), true, "old")
+	u := release(key, "9.9.9", pathGood, broken)
+	u.SHA256 = sum(good) // what the server says about the file does not count
+	check("checksum of the server", u, true, "old")
+	u = release(key, "9.9.9", pathGood, good)
+	u.Manifest = append(u.Manifest, ' ')
+	check("changed description", u, true, "old")
+	check("older release", release(key, "8.9.9", pathGood, good), true, "old")
+	check("same release", release(key, "9.0.0", pathGood, good), true, "old")
+	u = release(key, "8.9.9", pathGood, good)
+	u.Version = "9.9.9"
+	check("older release under a new name", u, true, "old")
+	check("foreign path", release(key, "9.9.9", "/../etc/passwd", good), true, "old")
+	check("does not start", release(key, "9.9.9", "/agent/download/linux/broken", broken), true, "old")
+	check("missing", release(key, "9.9.9", "/agent/download/linux/none", good), true, "old")
 	// without a protected connection the agent installs nothing
 	cfg := a.Cfg
 	for _, c := range []Config{{Server: "http://patch.example.de"}, {Server: "https://patch.example.de", Insecure: true}, {Server: "http://127.0.0.1:8443"}, {Server: "http://localhost:8443"}} {
 		a.Cfg = c
-		check("unprotected", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/good", SHA256: sum(good)}, true, "old")
+		check("unprotected", release(key, "9.9.9", pathGood, good), true, "old")
 	}
 	a.Cfg = cfg
-	check("good", model.AgentUpdate{Version: "9.9.9", Path: "/agent/download/linux/good", SHA256: sum(good)}, false, string(good))
+	check("good", release(key, "9.9.9", pathGood, good), false, string(good))
 }
 
 // While a job runs, its log goes to the server every few seconds.

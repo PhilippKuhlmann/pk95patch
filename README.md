@@ -128,11 +128,16 @@ angemeldeter Client bekommt nur mit seinen bisherigen Zugangsdaten neue – der 
 Fehlen sie (Agent entfernt und neu installiert): beim Client unter *Bearbeiten* den *Agent-Zugang zurücksetzen*, dann den
 Installationsbefehl erneut ausführen. Abgelehnte Anmeldungen stehen in den Ereignissen.
 
-Selbstaktualisierung (ab Agent 0.1.2, abschaltbar unter *Einstellungen*): Läuft ein Agent mit einer anderen Version
-als der Server, bekommt er bei der nächsten Abfrage die Version und SHA-256 der passenden Datei, lädt sie über
-dieselbe abgesicherte Verbindung, prüft Prüfsumme und Start (`version`), ersetzt `/usr/local/bin/pk95patch-agent`
-atomar und beendet sich; systemd startet die neue Version. Nie während eines Auftrags; nach einem Fehler erst nach
+Selbstaktualisierung (ab Agent 0.1.2, abschaltbar unter *Einstellungen*): Läuft ein Agent mit einer älteren Version
+als der Server, bekommt er bei der nächsten Abfrage die signierte Beschreibung der neuen Version, lädt die passende Datei
+über dieselbe abgesicherte Verbindung und installiert sie nur, wenn die Signatur zum eingebauten öffentlichen Schlüssel
+passt, die Version neuer ist und die Prüfsumme für sein System stimmt. Startet sie (`version`), ersetzt er
+`/usr/local/bin/pk95patch-agent` atomar und beendet sich; systemd startet die neue Version. Nie während eines Auftrags; nach einem Fehler erst nach
 einer Stunde erneut. Agents vor 0.1.2 kennen das noch nicht und werden einmal mit dem Einzeiler neu installiert.
+
+Selbst gebaute Versionen tragen keine Signatur. Agents nehmen sie nicht von selbst an: nach jeder Version den Einzeiler
+erneut ausführen, oder mit eigenem Schlüssel bauen und signieren (`-ldflags "-X pk95patch/internal/selfupdate.Keys=…"`,
+`pk95patch-release sign`; `release.json` und `release.json.sig` kommen in das Verzeichnis der Agents).
 
 </details>
 
@@ -245,7 +250,8 @@ make release VERSION=0.1.34 NOTES=notizen.md
 ```
 
 baut und signiert nach `dist/release/`. Der Inhalt wird als GitHub-Release mit dem Tag `vX.Y.Z` veröffentlicht, das
-Docker-Image baut GitHub Actions aus dem Tag. Der Ed25519-Schlüssel liegt nur auf dem Entwicklungsrechner
+Docker-Image baut GitHub Actions aus dem Tag; die signierten Agents holt es sich aus dem Release, das deshalb mit allen
+Dateien zusammen mit dem Tag veröffentlicht sein muss. Der Ed25519-Schlüssel liegt nur auf dem Entwicklungsrechner
 (`~/.config/pk95patch/release.key`), sein öffentlicher Teil steht in `internal/selfupdate` (`Keys`). Ohne den Schlüssel
 nimmt keine Installation mehr Updates an, also gut sichern.
 

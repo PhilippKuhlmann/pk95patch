@@ -2,6 +2,7 @@
 //
 //	pk95patch-release keygen KEYFILE
 //	pk95patch-release sign -version 0.1.34 -key KEYFILE [-notes FILE] DIR
+//	pk95patch-release verify -version 0.1.34 DIR   (the agent files of a published release)
 package main
 
 import (
@@ -40,7 +41,13 @@ func run(args []string) error {
 		_ = fs.Parse(args[1:])
 		return sign(*version, *key, *notes, fs.Arg(0))
 	}
-	return errors.New("usage: pk95patch-release keygen KEYFILE | sign -version V -key KEYFILE [-notes FILE] DIR")
+	if len(args) > 1 && args[0] == "verify" {
+		fs := flag.NewFlagSet("verify", flag.ExitOnError)
+		version := fs.String("version", "", "")
+		_ = fs.Parse(args[1:])
+		return verify(*version, fs.Arg(0))
+	}
+	return errors.New("usage: pk95patch-release keygen KEYFILE | sign -version V -key KEYFILE [-notes FILE] DIR | verify -version V DIR")
 }
 
 // keygen never overwrites a key: without it no installation accepts updates any more.
@@ -63,6 +70,35 @@ func keygen(path string) error {
 		return err
 	}
 	fmt.Println(base64.StdEncoding.EncodeToString(pub))
+	return nil
+}
+
+// verify: do the agent files in dir belong to the signed release version?
+func verify(version, dir string) error {
+	raw, err := os.ReadFile(filepath.Join(dir, selfupdate.ManifestFile))
+	if err != nil {
+		return err
+	}
+	sig, err := os.ReadFile(filepath.Join(dir, selfupdate.SigFile))
+	if err != nil {
+		return err
+	}
+	m, err := selfupdate.Open(raw, sig)
+	if err != nil {
+		return err
+	}
+	if m.Version != version {
+		return fmt.Errorf("the release is %s, want %s", m.Version, version)
+	}
+	for _, name := range selfupdate.AgentFiles() {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return err
+		}
+		if h := sha256.Sum256(b); hex.EncodeToString(h[:]) != m.Files[name].SHA256 {
+			return fmt.Errorf("%s does not belong to the release", name)
+		}
+	}
 	return nil
 }
 

@@ -269,6 +269,7 @@ func TestAgentUpdateOffer(t *testing.T) {
 	}{
 		{model.AgentPoll{Version: "0.1.2", OS: "linux", Arch: "amd64"}, true},
 		{model.AgentPoll{Version: "0.2.0", OS: "linux", Arch: "amd64"}, false}, // current
+		{model.AgentPoll{Version: "0.3.0", OS: "linux", Arch: "amd64"}, false}, // newer: agents refuse to go back
 		{model.AgentPoll{Version: "0.1.1"}, false},                             // old agent without arch: cannot update itself
 		{model.AgentPoll{Version: "dev", OS: "linux", Arch: "amd64"}, false},   // development build
 		{model.AgentPoll{Version: "0.1.2", OS: "linux", Arch: "arm64"}, false}, // no build for arm64 here
@@ -281,6 +282,17 @@ func TestAgentUpdateOffer(t *testing.T) {
 		if u != nil && (u.Version != "0.2.0" || u.Path != "/agent/download/linux/amd64" || len(u.SHA256) != 64) {
 			t.Errorf("offer = %+v", u)
 		}
+	}
+	// the signed description of the release goes along unchanged; without it the update is offered
+	// all the same (agents that do not check yet)
+	old := model.AgentPoll{Version: "0.1.2", OS: "linux", Arch: "amd64"}
+	if u := s.agentUpdate(old); u.Manifest != nil || u.Signature != nil {
+		t.Errorf("signature out of nowhere: %+v", u)
+	}
+	_ = os.WriteFile(filepath.Join(agents, agentdist.ManifestFile), []byte("{ }\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(agents, agentdist.SigFile), []byte("sig\n"), 0o644)
+	if u := s.agentUpdate(old); string(u.Manifest) != "{ }\n" || string(u.Signature) != "sig\n" {
+		t.Errorf("signature missing: %+v", u)
 	}
 	set := c.Settings()
 	set.NoAgentUpdate = true

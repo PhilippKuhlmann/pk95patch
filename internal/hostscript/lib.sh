@@ -7,8 +7,13 @@ export PATH
 # A dropped SSH connection must not kill a running package manager: no SIGHUP/SIGPIPE (the
 # package managers inherit this and write their output to a file anyway, see pk_run).
 trap '' HUP PIPE
-# EXIT: remove the last log; release holds this run set for PK95 blocks (pk_tmphold)
-trap 'rm -f "${pk_lastlog:-}" "${pk_hookrun:-}"; if [ -n "${pk_tmphold:-}" ]; then apt-mark unhold $pk_tmphold >/dev/null 2>&1; fi' EXIT
+# EXIT: remove the last log; release the holds of this run (pk_hold)
+trap 'rm -f "${pk_lastlog:-}" "${pk_hookrun:-}"; pk_release' EXIT
+# TERM (the agent's time limit, a shutdown): a running package manager may finish its transaction –
+# cut off it leaves half-configured packages; the script ends right after it (pk_run). Whatever
+# else runs is given up at once. Both ways the EXIT trap releases the holds.
+pk_busy="" pk_term="" pk_tmphold=""
+trap 'pk_term=1; if [ -n "$pk_busy" ]; then log "Zeitlimit erreicht – der Paketmanager bringt die laufende Installation noch zu Ende."; else exit 143; fi' TERM
 
 sec() { printf '\n@@%s\n' "$1"; }
 log() { printf '%s\n' "$*" >&2; }
@@ -22,11 +27,57 @@ pk_manager() {
 	fi
 }
 
+# pk_statedir: what the next script must know, for root only (the server's own data directory
+# /var/lib/pk95patch belongs to its service user). PK95_TEST_STATE: tests only.
+pk_statedir=/var/lib/pk95patch-host
+if [ -n "${PK95_TEST_PATH:-}" ]; then pk_statedir=${PK95_TEST_STATE:-/nonexistent/pk95patch}; fi
+pk_bootid() { echo "${PK95_TEST_BOOTID:-$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)}"; }
+# pk_state_ok: the directory exists and nobody but root (tests: the test user) can write there
+pk_state_ok() {
+	[ -d "$pk_statedir" ] || mkdir -m 700 "$pk_statedir" 2>/dev/null || return 1
+	[ -n "$(find "$pk_statedir" -maxdepth 0 -type d -user "$(id -u)" ! -perm -020 ! -perm -002 2>/dev/null)" ]
+}
+# pk_state_put FILE LINE…
+pk_state_put() {
+	pk_state_ok || return 1
+	psf="$pk_statedir/$1"
+	shift
+	printf '%s\n' "$@" >"$psf.new" 2>/dev/null && mv -f "$psf.new" "$psf"
+}
+
+# pk_hold pkg…: apt holds for this run. The names are written down first: when the script gets
+# killed, the next one releases them (pk_release_stale) – otherwise the packages would look like
+# locked by the admin and never get an update again.
+pk_hold() {
+	[ $# -gt 0 ] || return 0
+	pk_tmphold="$*"
+	pk_state_put tmphold "$$ $(pk_bootid)" "$@"
+	apt-mark hold "$@" >/dev/null 2>&1
+	log "Für diesen Lauf gesperrt: $pk_tmphold"
+}
+pk_release() {
+	[ -n "$pk_tmphold" ] || return 0
+	# shellcheck disable=SC2086
+	apt-mark unhold $pk_tmphold >/dev/null 2>&1 && rm -f "$pk_statedir/tmphold"
+	pk_tmphold=""
+}
+pk_release_stale() {
+	[ -f "$pk_statedir/tmphold" ] && pk_state_ok || return 0
+	read -r psp psb <"$pk_statedir/tmphold"
+	# still running (over SSH a script goes on after the server's time limit): its holds stay
+	if [ "$psb" = "$(pk_bootid)" ] && kill -0 "$psp" 2>/dev/null; then return 0; fi
+	psn=$(sed 1d "$pk_statedir/tmphold" | grep -xE '[A-Za-z0-9][A-Za-z0-9.+:_-]*' | tr '\n' ' ')
+	# shellcheck disable=SC2086
+	if [ -z "$psn" ] || apt-mark unhold $psn >/dev/null 2>&1; then rm -f "$pk_statedir/tmphold"; fi
+	[ -z "$psn" ] || log "Sperren eines abgebrochenen Laufs aufgehoben: $psn"
+}
+
 # pk_run CMD… runs a package manager with its output in a log file (copied to stderr after),
 # without a terminal and without stdin. Returns its exit code.
 pk_run() {
 	rm -f "${pk_lastlog:-}"
 	plog=$(mktemp)
+	case $1 in apt-get | dnf | yum | dpkg | do-release-upgrade) pk_busy=1 ;; esac # see the TERM trap
 	"$@" >"$plog" 2>&1 </dev/null &
 	ppid_=$!
 	# pass the log on while it grows (shown live); if stderr is gone, the command runs on
@@ -43,6 +94,8 @@ pk_run() {
 	prc=$?
 	tail -c +$((poff + 1)) "$plog" >&2
 	pk_lastlog=$plog # kept until the next call: pk_fetch_failed reads it
+	pk_busy=""
+	[ -z "$pk_term" ] || exit 143
 	return $prc
 }
 
@@ -450,13 +503,17 @@ pk_installed() {
 
 # pk_rpm_updates prints "name<TAB>[epoch:]version-release<TAB>arch<TAB>repo" of the available
 # updates (dnf: repoquery; yum on EL7 has no "repoquery --upgrades": check-update).
+# Returns 1 when the package manager failed without an answer.
 pk_rpm_updates() {
 	if [ "$PM" = dnf ]; then
-		dnf -q -C repoquery --upgrades --latest-limit=1 --qf '%{name}\t%{epoch}:%{version}-%{release}\t%{arch}\t%{repoid}\n' 2>/dev/null |
-			grep -v '^$' | sort -u
+		pro=$(dnf -q -C repoquery --upgrades --latest-limit=1 --qf '%{name}\t%{epoch}:%{version}-%{release}\t%{arch}\t%{repoid}\n' 2>/dev/null) ||
+			[ -n "$pro" ] || return 1
+		printf '%s\n' "$pro" | grep -v '^$' | sort -u
 	else
+		pro=$(yum -q -C check-update 2>/dev/null) # exit code 100: there are updates
+		case $? in 0 | 100) ;; *) [ -n "$pro" ] || return 1 ;; esac
 		# "name.arch  version  repo"; long names wrap onto their own line
-		yum -q -C check-update 2>/dev/null | awk '
+		printf '%s\n' "$pro" | awk '
 			/^Obsoleting/ { exit }
 			NF == 1 && $1 ~ /\./ { buf = $1; next }
 			{ if (buf != "") { $0 = buf " " $0; buf = "" } }
@@ -499,8 +556,11 @@ pk_apt_sim() {
 # pk_upgradable prints "name<TAB>current<TAB>new<TAB>security(0|1)<TAB>origin" (needs fresh lists).
 # current is "-" for a package that is not installed yet: "read" with a tab IFS would merge
 # two tabs and shift the fields.
+# When the package manager cannot work the updates out (broken dependencies …), the section is
+# missing and "error" says so (pk_simerr): an empty list would mean "no updates".
+pk_simerr=""
 pk_upgradable() {
-	sec upgradable
+	pk_simerr=""
 	case $PM in
 	apt)
 		kept=$(mktemp)
@@ -509,8 +569,18 @@ pk_upgradable() {
 		# mode full (upgrade script): the user chose full-upgrade for this host
 		if pk_is_proxmox || [ "${PK95_MODE:-}" = full ]; then sim=dist-upgrade; else sim="upgrade --with-new-pkgs"; fi
 		# "Inst name [old] (new origin, origin [arch])" – new packages have no [old]
+		simout=$(mktemp)
 		# shellcheck disable=SC2086
-		apt-get -s -q -o Debug::NoLocking=1 $sim 2>/dev/null | awk -v kept="$kept" -v removed="$removed" '
+		if ! apt-get -s -q -o Debug::NoLocking=1 $sim >"$simout" 2>"$simout.err"; then
+			simmsg=$(grep '^E:' "$simout.err" | head -n 1 | tr -d '\t\r' | cut -c1-200)
+			pk_simerr="apt kann die Updates nicht berechnen (${simmsg:-ohne Fehlermeldung}) – auf dem Client „apt --fix-broken install“ bzw. „dpkg --configure -a“ ausführen."
+			rm -f "$simout" "$simout.err" "$kept" "$removed"
+			sec error
+			echo "$pk_simerr"
+			return
+		fi
+		sec upgradable
+		awk -v kept="$kept" -v removed="$removed" '
 			/^Remv / { print $2 > removed; next }
 			/kept back:$/ { kb = 1; next }
 			kb && /^ / { for (i = 1; i <= NF; i++) print $i > kept; next }
@@ -526,7 +596,8 @@ pk_upgradable() {
 				sub(/ \[[^]]*\]$/, "", origin)
 				secu = (origin ~ /-security|Debian-Security/) ? 1 : 0
 				print name "\t" old "\t" ver "\t" secu "\t" origin
-			}'
+			}' "$simout"
+		rm -f "$simout" "$simout.err"
 		# held back because they need a removal or "dist-upgrade"
 		sec keptback
 		cat "$kept"
@@ -542,11 +613,20 @@ pk_upgradable() {
 		rm -f "$kept" "$removed"
 		;;
 	dnf | yum)
+		rpmout=$(mktemp)
+		if ! pk_rpm_updates >"$rpmout"; then
+			rm -f "$rpmout"
+			pk_simerr="$PM kann die Updates nicht berechnen (Paketquellen nicht lesbar) – auf dem Client „$PM check-update“ prüfen."
+			sec error
+			echo "$pk_simerr"
+			return
+		fi
+		sec upgradable
 		secfile=$(mktemp)
 		# advisory lines: "RHSA-2024:1234 Important/Sec. name-1.2-3.el9.x86_64" (dnf5: plus a date)
 		$PM -q -C updateinfo list --security --available 2>/dev/null >"$secfile" ||
 			$PM -q -C updateinfo list --security 2>/dev/null >"$secfile"
-		pk_rpm_updates | while IFS='	' read -r name nver arch repo; do
+		while IFS='	' read -r name nver arch repo; do
 			case $nver in 0:*) nver=${nver#0:} ;; esac
 			cur=$(rpm -q --qf '%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n' "$name" 2>/dev/null | tail -n 1)
 			case $cur in "" | *"not installed"*) cur=- ;; esac
@@ -557,12 +637,23 @@ pk_upgradable() {
 				secu=1
 			fi
 			printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$cur" "$nver" "$secu" "$repo"
-		done
+		done <"$rpmout"
+		rm -f "$rpmout"
 		sec advisories
 		cat "$secfile"
 		rm -f "$secfile"
 		;;
 	esac
+}
+
+# pk_rpm_refreshed RC: the result of makecache and the repositories it could not load. With
+# skip_if_unavailable dnf leaves them out and returns 0.
+pk_rpm_refreshed() {
+	failed=$(sed -nE "s/^Ignoring repositories: *//p; s/.*Failed to download metadata for repo '([^']+)'.*/\1/p; s/^failure: .* from ([^ :]+):.*/\1/p" "$pk_lastlog" 2>/dev/null |
+		tr ', ' '\n\n' | grep -xE '[A-Za-z0-9][A-Za-z0-9._:-]*' | sort -u | head -n 10)
+	if [ "$1" -eq 0 ] && [ -n "$failed" ]; then echo 1; else echo "$1"; fi
+	sec repoissues
+	for f in $failed; do echo "fetch-failed:$f"; done
 }
 
 pk_refresh() {
@@ -581,6 +672,10 @@ pk_refresh() {
 			if grep -q 'enterprise.proxmox.com' "$out" && grep -qE '401|Unauthorized' "$out"; then
 				issues="enterprise-unauthorized"
 			fi
+			# sources apt could not load: it goes on with their old lists and mostly returns 0.
+			# Only the host name – the address may carry a password.
+			failed=$(sed -nE "s#^(Err:[0-9]+|[WE]: Failed to fetch|W: .*GPG error:|E: The repository) '?[a-z+-]+:/*([^/@ ']*@)?([A-Za-z0-9.-]+).*#\3#p" "$out" |
+				grep -vx 'enterprise\.proxmox\.com' | sort -u | head -n 10)
 			locked=no
 			if grep -qiE 'could not get lock|unable to lock' "$out"; then locked=yes; fi
 			rm -f "$out"
@@ -589,19 +684,21 @@ pk_refresh() {
 			log "Paketlisten gesperrt (apt läuft gerade) – neuer Versuch in 30 Sekunden."
 			sleep 30
 		done
+		if [ $rc -eq 0 ] && [ -n "$failed" ]; then rc=100; fi
 		echo $rc
 		sec repoissues
 		if [ -n "$issues" ]; then echo "$issues"; fi
+		for f in $failed; do echo "fetch-failed:$f"; done
 		;;
 	dnf)
 		# --refresh: the cache-only queries below must not use metadata hours old
 		pk_run dnf -q -y makecache --refresh
-		echo $?
+		pk_rpm_refreshed $?
 		;;
 	yum)
 		yum -q clean expire-cache >/dev/null 2>&1
 		pk_run yum -q -y makecache fast
-		echo $?
+		pk_rpm_refreshed $?
 		;;
 	*) echo 0 ;;
 	esac
@@ -959,3 +1056,6 @@ pk_apps() {
 	PK_END=
 	pk_app_aio
 }
+
+# Every script first releases what a killed one left locked.
+pk_release_stale

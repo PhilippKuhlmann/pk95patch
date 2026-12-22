@@ -176,6 +176,8 @@ func (c *Core) row(h model.Host, groups map[string]model.Group, jobs map[string]
 	r.Security = countSecurity(st.Inv)
 	if st.LastErrorAt > st.Scanned {
 		r.LastError = st.LastError
+	} else {
+		r.LastError = sourceError(st.Inv)
 	}
 	if j, ok := jobs[h.ID]; ok {
 		jj := j

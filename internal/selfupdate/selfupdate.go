@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -38,8 +39,8 @@ var (
 
 const (
 	product      = "pk95patch"
-	ManifestFile = "release.json"
-	SigFile      = "release.json.sig"
+	ManifestFile = agentdist.ManifestFile
+	SigFile      = agentdist.SigFile
 	signPrefix   = "pk95patch release v1\n" // a signature for anything else is none for a release
 	maxManifest  = 256 << 10
 	maxFile      = 256 << 20
@@ -58,6 +59,16 @@ type Manifest struct {
 	Released int64           `json:"released"`
 	Notes    string          `json:"notes"`
 	Files    map[string]File `json:"files"`
+
+	raw, sig []byte // as read by Open
+}
+
+// Save writes the description and its signature to dir, for the agents.
+func (m Manifest) Save(dir string) error {
+	if err := os.WriteFile(filepath.Join(dir, ManifestFile), m.raw, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, SigFile), m.sig, 0o644)
 }
 
 // ServerFile is the server program of a release.
@@ -136,6 +147,7 @@ func Open(raw, sig []byte) (Manifest, error) {
 			return m, fmt.Errorf("die Beschreibung der Datei %q ist ungültig", name)
 		}
 	}
+	m.raw, m.sig = raw, sig
 	return m, nil
 }
 

@@ -208,6 +208,70 @@ func (c *Core) storeProgress(id int64, live *livelog.Buf) func() {
 	return func() { close(stop); <-done }
 }
 
+// overdueQuiet: an overdue job ends as failed when its agent has not reported it for that long.
+// overdueMax ends it in any case: a client must not keep a job (and with it updates of the server)
+// open for ever.
+const (
+	overdueQuiet = 15 * time.Minute
+	overdueMax   = 24 * time.Hour
+)
+
+// jobOverdue notes that a job goes on after its time limit (failStale leaves it alone) and says so
+// once.
+func (c *Core) jobOverdue(j model.Job) {
+	c.mu.Lock()
+	if c.overdue == nil {
+		c.overdue = map[int64]time.Time{}
+	}
+	_, known := c.overdue[j.ID]
+	c.overdue[j.ID] = c.now()
+	c.mu.Unlock()
+	if known || j.Summary != "" { // said before the server restarted
+		return
+	}
+	msg := fmt.Sprintf("Dauert länger als %d Minuten – der Paketmanager arbeitet noch und wird nicht abgebrochen.", hostscript.Timeout(j.Kind)/60)
+	if err := c.St.SetJobSummary(j.ID, msg); err != nil {
+		log.Printf("job %d: %v", j.ID, err)
+	}
+	c.Alert("job_expired", "warning", j.HostName, kindLabel(j.Kind)+" dauert länger", msg+" ("+j.Trigger+")")
+}
+
+// overdueAlive: does the agent still report the job as running?
+func (c *Core) overdueAlive(j model.Job, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, ok := c.overdue[j.ID]
+	if !ok {
+		last = c.started // after a restart of the server give the agents time to report
+	}
+	if now.Sub(last) < overdueQuiet && now.Sub(time.Unix(j.Started, 0)) < overdueMax {
+		return true
+	}
+	delete(c.overdue, j.ID)
+	return false
+}
+
+// sourceError: which package sources the last check could not load ("" = none). The client is
+// not up to date then, whatever the list of updates says. The Proxmox enterprise repository
+// without a subscription is no error (it has its own hint).
+func sourceError(inv hostscript.Inventory) string {
+	var failed []string
+	for _, i := range inv.RepoIssues {
+		if n, ok := strings.CutPrefix(i, "fetch-failed:"); ok {
+			failed = append(failed, n)
+		}
+	}
+	switch {
+	case len(failed) == 1:
+		return "Paketquelle nicht abrufbar: " + failed[0] + " – Updates daraus können fehlen."
+	case len(failed) > 1:
+		return "Paketquellen nicht abrufbar: " + strings.Join(failed, ", ") + " – Updates daraus können fehlen."
+	case inv.Refresh > 0 && !slices.Contains(inv.RepoIssues, "enterprise-unauthorized"):
+		return fmt.Sprintf("Paketquellen nicht vollständig aktualisiert (%s, Exit-Code %d) – Updates können fehlen.", firstNonEmpty(inv.PkgMgr, "Paketmanager"), inv.Refresh)
+	}
+	return ""
+}
+
 // JobProgress stores the log of a running agent job (POST /agent/v1/progress).
 func (c *Core) JobProgress(hostID string, p model.AgentProgress) error {
 	j, err := c.St.Job(p.ID)
@@ -219,6 +283,9 @@ func (c *Core) JobProgress(hostID string, p model.AgentProgress) error {
 	}
 	if j.State != model.JobRunning {
 		return nil
+	}
+	if p.Overdue && c.now().Unix()-j.Started >= int64(hostscript.Timeout(j.Kind)) {
+		c.jobOverdue(j)
 	}
 	// agents send every 4 s: more often only keeps the database busy
 	c.mu.Lock()
@@ -355,6 +422,11 @@ func (c *Core) reclaim(hostID string) {
 			j.State, j.Exit, j.Ended = model.JobFailed, -1, now
 			j.Summary = "Ergebnis unbekannt: der Agent wurde während des Auftrags neu gestartet"
 			if c.St.FinishJob(j) == nil {
+				if j.Kind == model.JobUpgrade || j.Kind == model.JobRelease {
+					// the package manager may still be at work (it outlives the agent); the scan then
+					// shows what it did and releases holds the script could not
+					c.updateState(hostID, func(s *HostState) { s.ScanAt = c.now().Add(10 * time.Minute).Unix() })
+				}
 				c.Alert("upgrade_failed", "warning", j.HostName, kindLabel(j.Kind)+" ohne Ergebnis", j.Summary)
 			}
 		}
@@ -431,17 +503,24 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 			failed = fmt.Sprintf("Prüfung abgebrochen (Exit-Code %d)", exit)
 		default:
 			j.State = model.JobOK
-			sec := countSecurity(inv)
+			sec, broken := countSecurity(inv), sourceError(inv)
 			j.Summary = updatesSummary(len(inv.Upgradable), sec)
+			if broken != "" && len(inv.Upgradable) == 0 {
+				j.Summary = broken // "no updates" would be a guess
+			} else if broken != "" {
+				j.Summary += " · " + broken
+			}
 			if j.Kind == model.JobHold {
 				j.Summary = map[string]string{"hold": "Gesperrt: ", "unhold": "Sperre aufgehoben: "}[j.Params.Action] + strings.Join(j.Params.Packages, ", ") + " · " + j.Summary
-			}
-			if inv.Refresh > 0 {
-				j.Summary += " · Paketquellen nicht vollständig aktualisiert"
 			}
 			summary := j.Summary
 			after = append(after, func() {
 				c.saveInventory(j.HostID, j.ID, inv, false)
+				if broken != "" && old.Scanned > 0 && sourceError(old.Inv) == "" {
+					// often a mirror that is busy: look again soon, like after a failed scan
+					c.updateState(j.HostID, func(s *HostState) { s.ScanAt = c.now().Add(15 * time.Minute).Unix() })
+					c.Alert("scan_failed", "warning", h.Name, "Paketquellen nicht vollständig geprüft", broken)
+				}
 				if sec > 0 && countSecurity(old.Inv) < sec && old.Scanned > 0 {
 					c.Alert("new_security", "warning", h.Name, "Neue Sicherheitsupdates", summary)
 				}
@@ -771,8 +850,22 @@ func (c *Core) saveInventory(hostID string, jobID int64, inv hostscript.Inventor
 		log.Printf("packages %s: %v", hostID, err)
 	}
 	software := detectSoftware(inv)
+	version := map[string]string{}
+	if !inv.UpgradableKnown {
+		for _, p := range inv.Installed {
+			version[p.Name] = p.Version
+		}
+	}
 	inv.Installed = nil
 	c.updateState(hostID, func(s *HostState) {
+		if !inv.UpgradableKnown {
+			// the updates could not be worked out after an installation: what was open stays open,
+			// except for what is installed now ("none" would hide it until the next scan)
+			inv.Upgradable = slices.DeleteFunc(slices.Clone(s.Inv.Upgradable), func(u hostscript.Upgrade) bool {
+				return version[u.Name] == u.New
+			})
+			inv.KeptBack, inv.Removals, inv.FullPlan = s.Inv.KeptBack, s.Inv.Removals, s.Inv.FullPlan
+		}
 		seen := map[string]int64{}
 		for _, u := range inv.Upgradable {
 			k := u.Name + "=" + u.New

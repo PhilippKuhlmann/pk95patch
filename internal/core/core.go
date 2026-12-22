@@ -138,6 +138,8 @@ type Core struct {
 	// values come from the client, which must not fill the events with them
 	verAt, updErrAt map[string]int64
 	progAt          map[int64]time.Time // job → last stored progress of an agent
+	overdue         map[int64]time.Time // job past its time limit → last report that it goes on
+	started         time.Time           // first look at the running jobs (failStale)
 	refused         map[string]int64    // agent host → last report of a refused registration (unix)
 	localBusy       map[string]bool     // hosts with a server-side runner (SSH, demo)
 	riskQ           chan string

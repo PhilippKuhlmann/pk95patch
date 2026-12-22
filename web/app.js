@@ -1721,7 +1721,7 @@ function hostLine(h, by, sel) {
   return `<tr class="dt-row ${HTONE[h.state] || ""} ${h.disabled ? "off" : ""}" data-href="/hosts/${enc(h.id)}">
     <td class="cb-col"><label class="sv-cb"><input type="checkbox" data-sel="${esc(h.id)}" ${sel.has(h.id) ? "checked" : ""} aria-label="${esc(h.name)} auswählen"></label></td>
     <td data-l="Client" class="hl-name" title="${esc(tip)}"><a class="t-main" href="/hosts/${enc(h.id)}" data-go>${esc(h.name)}</a><span class="hl-os">${esc(os)}${extra ? `<span class="hl-site"> – ${esc(extra)}</span>` : ""}</span>
-      ${h.state === "error" && h.last_error ? `<div class="small bad hl-err">${esc(h.last_error)}</div>` : ""}</td>
+      ${!h.disabled && h.last_error ? `<div class="small bad hl-err">${esc(h.last_error)}</div>` : ""}</td>
     <td data-l="Zustand"><span class="hl-state">${st}${h.reboot && !h.rebooting ? `<span class="tag hl-reboot" title="Ein Neustart ist nötig, damit die Updates wirken">${icon("power", "sm")}Neustart</span>` : ""}</span></td>
     <td data-l="Richtlinie" class="small" title="${esc(polTip)}">${pol}</td>
     <td data-l="Updates" class="num nowrap">${upd}</td>
@@ -2025,7 +2025,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
       notes.push(callout(done.state === "ok" ? "green" : done.state === "failed" ? "red" : "yellow", `${KIND[done.kind] || done.kind} ${done.state === "ok" ? "abgeschlossen" : done.state === "failed" ? "fehlgeschlagen" : "abgebrochen"}`, esc(done.summary || ""),
         `<button class="btn gray sm" type="button" data-jobopen="${int(done.id)}">${icon("list")} Protokoll</button><button class="ib" type="button" data-donex title="Ausblenden" aria-label="Ausblenden">${icon("x")}</button>`));
     }
-    if (row.state === "error" && row.last_error) notes.push(callout("red", "Letzte Prüfung fehlgeschlagen", esc(row.last_error), /Host-Schlüssel/.test(row.last_error) ? `<button class="btn gray sm" type="button" data-resetkey>${icon("key")} Schlüssel zurücksetzen</button>` : ""));
+    if (row.last_error) notes.push(callout("red", "Letzte Prüfung fehlgeschlagen", esc(row.last_error), /Host-Schlüssel/.test(row.last_error) ? `<button class="btn gray sm" type="button" data-resetkey>${icon("key")} Schlüssel zurücksetzen</button>` : ""));
     if (row.state === "offline") notes.push(callout("red", "Agent ohne Kontakt", `Letzter Kontakt ${esc(fmtAgo(row.last_seen))}. Läuft der Dienst? <code>systemctl status pk95patch-agent</code>`));
     if (row.rebooting) notes.push(`<div class="panel job-live"><div class="panel-head"><div class="panel-title"><span class="spinner"></span> Neustart läuft – ausgelöst ${esc(fmtTime(row.rebooting, true))}</div></div>
       <p class="panel-intro" style="padding:0 16px 14px">Sobald der Client wieder erreichbar ist, prüft PK95 Patch ihn neu (nach etwa einer Minute) – dann verschwinden die Hinweise zu Neustart und alten Diensten.</p></div>`);
