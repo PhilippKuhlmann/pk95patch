@@ -78,12 +78,30 @@ type Result struct {
 	HostKey string // the host key the server presented (authorized_keys format)
 }
 
-// HostKeyError: the host presented a different key than the pinned one.
+// HostKeyError: the host presented a different key than the pinned one (Got "" = none of its kind).
 type HostKeyError struct{ Want, Got string }
 
 func (e *HostKeyError) Error() string {
-	return fmt.Sprintf("Host-Schlüssel hat sich geändert (erwartet %s, erhalten %s). Wenn der Client neu installiert wurde: in den Einstellungen des Clients den Schlüssel zurücksetzen.",
-		Fingerprint(e.Want), Fingerprint(e.Got))
+	got := "erhalten " + Fingerprint(e.Got)
+	if e.Got == "" {
+		got = "der Client hat keinen Schlüssel dieser Art mehr"
+	}
+	return fmt.Sprintf("Host-Schlüssel hat sich geändert (erwartet %s, %s). Wenn der Client neu installiert wurde: in den Einstellungen des Clients den Schlüssel zurücksetzen.",
+		Fingerprint(e.Want), got)
+}
+
+// hostKeyAlgos asks the host for the kind of key that is pinned: with several keys it may otherwise
+// present another one than last time, which looks like a changed key. nil = the usual order (nothing
+// pinned, or a host certificate).
+func hostKeyAlgos(pinned string) []string {
+	kind, _, _ := strings.Cut(strings.TrimSpace(pinned), " ")
+	switch {
+	case kind == "" || strings.Contains(kind, "-cert-"):
+		return nil
+	case kind == ssh.KeyAlgoRSA: // one key, several signatures; SHA-1 last, for old systems
+		return []string{ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256, ssh.KeyAlgoRSA}
+	}
+	return []string{kind}
 }
 
 // Fingerprint returns the SHA256 fingerprint of an authorized_keys line ("" on error).
@@ -136,9 +154,10 @@ func Run(ctx context.Context, keys *Keys, t Target, script string, timeout time.
 	}
 	addr := net.JoinHostPort(strings.Trim(t.Address, "[]"), strconv.Itoa(port))
 	cfg := &ssh.ClientConfig{
-		User:    user,
-		Auth:    []ssh.AuthMethod{ssh.PublicKeys(keys.Signer)},
-		Timeout: 15 * time.Second,
+		User:              user,
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(keys.Signer)},
+		Timeout:           15 * time.Second,
+		HostKeyAlgorithms: hostKeyAlgos(t.HostKey),
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			got := keyLine(key)
 			res.HostKey = got
@@ -164,6 +183,10 @@ func Run(ctx context.Context, keys *Keys, t Target, script string, timeout time.
 		var hk *HostKeyError
 		if errors.As(err, &hk) {
 			return res, hk
+		}
+		var neg *ssh.AlgorithmNegotiationError
+		if t.HostKey != "" && errors.As(err, &neg) && neg.What == "host key" {
+			return res, &HostKeyError{Want: t.HostKey}
 		}
 		if strings.Contains(err.Error(), "unable to authenticate") {
 			return res, fmt.Errorf("Anmeldung als %s abgelehnt – ist der öffentliche Schlüssel von PK95 Patch in ~%s/.ssh/authorized_keys eingetragen?", user, user)

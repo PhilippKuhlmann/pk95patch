@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"log"
 	"slices"
 	"strconv"
@@ -80,7 +81,7 @@ func (c *Core) tick() {
 			g = groups[DefaultGroupID]
 		}
 		// the public demo keeps its state: nothing is installed while somebody looks at it
-		if !c.Opt.Public && (c.policy(h, g, st, now) || c.ownWindows(h, g, st, now)) {
+		if !c.Opt.Public && !restarting(st, now) && (c.policy(h, g, st, now) || c.ownWindows(h, g, st, now)) {
 			continue
 		}
 		interval := time.Duration(set.ScanInterval) * time.Hour
@@ -104,6 +105,45 @@ func (c *Core) tick() {
 	}
 }
 
+// rebootWait: a host that does not report back after a restart holds its policy up that long.
+const rebootWait = 30 * time.Minute
+
+// restarting: a restart was triggered and the host has not reported since. Its policy waits:
+// anything started now would hit a machine that is going down or not up yet.
+func restarting(st HostState, now time.Time) bool {
+	return st.RebootJob > st.InvJob && now.Sub(time.Unix(st.RebootAt, 0)) < rebootWait
+}
+
+// policyTrigger: the job was queued by a policy (policy, laneOwn, pendingReboot).
+func policyTrigger(trigger string) bool { return strings.HasPrefix(trigger, "Richtlinie „") }
+
+var (
+	// ErrWindowOver, ErrFrozen: a policy job may not start (any more).
+	ErrWindowOver = errors.New("Das Wartungsfenster ist vorbei – weiter geht es im nächsten.")
+	ErrFrozen     = errors.New("Es gilt eine Sperrzeit – weiter geht es im nächsten Wartungsfenster danach.")
+)
+
+// policyDeadline checks that a policy job of the group may still start and moves its deadline
+// to the start of a freeze that begins before the window ends.
+func (c *Core) policyDeadline(g model.Group, deadline int64) (int64, error) {
+	now := c.now()
+	if deadline > 0 && deadline <= now.Unix() {
+		return 0, ErrWindowOver
+	}
+	if c.frozenAt(g, now) != nil {
+		return 0, ErrFrozen
+	}
+	for d := 1; ; d++ {
+		day := time.Date(now.Year(), now.Month(), now.Day()+d, 0, 0, 0, 0, now.Location())
+		if day.Unix() >= deadline {
+			return deadline, nil
+		}
+		if c.frozenAt(g, day) != nil {
+			return day.Unix(), nil
+		}
+	}
+}
+
 // failStale ends agent jobs that ran into their timeout or were never picked up.
 func (c *Core) failStale(now time.Time) {
 	c.mu.Lock()
@@ -119,7 +159,7 @@ func (c *Core) failStale(now time.Time) {
 			}
 			return "Zeitlimit überschritten – keine Antwort vom Client"
 		case j.State == model.JobQueued && j.Deadline > 0 && now.Unix() >= j.Deadline:
-			return "Nicht ausgeführt: Frist verstrichen (Wartungsfenster vorbei oder Client nicht erreichbar)"
+			return "Nicht ausgeführt: Frist verstrichen (Wartungsfenster vorbei, Sperrzeit begonnen oder Client nicht erreichbar)"
 		case j.State == model.JobQueued && now.Sub(time.Unix(j.Created, 0)) > queuedLimit:
 			return "Nicht ausgeführt: Client war 24 Stunden nicht erreichbar"
 		}
@@ -141,8 +181,20 @@ func kindLabel(k string) string {
 		return "Update-Installation"
 	case model.JobReboot:
 		return "Neustart"
+	case model.JobRestart:
+		return "Neustart von Diensten"
+	case model.JobReleaseCheck:
+		return "Prüfung vor dem System-Upgrade"
 	case model.JobRelease:
-		return "Distributions-Upgrade"
+		return "System-Upgrade"
+	case model.JobPVE:
+		return "Proxmox-Auftrag"
+	case model.JobHold:
+		return "Paketsperre"
+	case model.JobDocker:
+		return "Container-Update"
+	case model.JobApp:
+		return "Update von Web-Anwendungen"
 	}
 	return k
 }
@@ -399,7 +451,7 @@ func (c *Core) prune() {
 	if err := c.St.PruneEvents(keep); err != nil {
 		log.Printf("prune events: %v", err)
 	}
-	if err := c.St.PruneJobs(keep, 50); err != nil {
+	if err := c.St.PruneJobs(keep, 50, ringLookback); err != nil {
 		log.Printf("prune jobs: %v", err)
 	}
 	if err := c.St.PrunePkgEvents(pkgLogKeep); err != nil {

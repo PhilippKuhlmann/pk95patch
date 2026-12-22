@@ -78,25 +78,56 @@ var rank = map[string]int{"info": 0, "warning": 1, "critical": 2}
 // Wants reports whether a message of that severity should be sent.
 func (s Settings) Wants(sev string) bool { return rank[sev] >= rank[s.MinSeverity] }
 
+// client is the name of the client a message is about ("" = PK95 Patch itself, a report, several).
+func (m Message) client() string {
+	if m.Source == "PK95 Patch" {
+		return ""
+	}
+	return m.Source
+}
+
+// headline is the title with the client: most titles alone do not tell which one is meant.
+func (m Message) headline() string {
+	if c := m.client(); c != "" {
+		return m.Title + " – " + c
+	}
+	return m.Title
+}
+
 // Send delivers the message to all enabled channels and joins their errors.
 func Send(ctx context.Context, s Settings, m Message) error {
-	var errs []error
-	if s.MailEnabled {
-		if err := sendMail(s, m); err != nil {
-			errs = append(errs, fmt.Errorf("E-Mail: %w", err))
+	res := SendEach(ctx, s, m)
+	return errors.Join(res["mail"], res["hook"], res["telegram"])
+}
+
+// SendEach is Send with the result of every enabled channel ("mail", "hook", "telegram"; nil =
+// delivered), so that a retry can leave out the ones that worked (Only).
+func SendEach(ctx context.Context, s Settings, m Message) map[string]error {
+	res := map[string]error{}
+	put := func(channel, label string, err error) {
+		if err != nil {
+			err = fmt.Errorf("%s: %w", label, err)
 		}
+		res[channel] = err
+	}
+	if s.MailEnabled {
+		put("mail", "E-Mail", sendMail(s, m))
 	}
 	if s.HookEnabled {
-		if err := sendHook(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Webhook: %w", err))
-		}
+		put("hook", "Webhook", sendHook(ctx, s, m))
 	}
 	if s.TelegramEnabled {
-		if err := sendTelegram(ctx, s, m); err != nil {
-			errs = append(errs, fmt.Errorf("Telegram: %w", err))
-		}
+		put("telegram", "Telegram", sendTelegram(ctx, s, m))
 	}
-	return errors.Join(errs...)
+	return res
+}
+
+// Only returns the settings with no other channel than this one enabled.
+func Only(s Settings, channel string) Settings {
+	s.MailEnabled = s.MailEnabled && channel == "mail"
+	s.HookEnabled = s.HookEnabled && channel == "hook"
+	s.TelegramEnabled = s.TelegramEnabled && channel == "telegram"
+	return s
 }
 
 func sendMail(s Settings, m Message) error {
@@ -193,7 +224,7 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	case "ntfy":
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, s.HookURL, strings.NewReader(hookText(m)))
 		if err == nil {
-			req.Header.Set("Title", mimeHeader("PK95 Patch: "+m.Title))
+			req.Header.Set("Title", mimeHeader("PK95 Patch: "+m.headline()))
 			req.Header.Set("Priority", prio)
 			req.Header.Set("Tags", map[string]string{"ok": "white_check_mark", "warning": "warning", "error": "x"}[m.Details.StatusOf(m.Severity)])
 			if m.URL != "" {
@@ -204,7 +235,7 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 			}
 		}
 	case "gotify":
-		body, _ := json.Marshal(map[string]any{"title": "PK95 Patch: " + m.Title, "message": hookText(m), "priority": map[string]int{"info": 2, "warning": 5, "critical": 8}[m.Severity]})
+		body, _ := json.Marshal(map[string]any{"title": "PK95 Patch: " + m.headline(), "message": hookText(m), "priority": map[string]int{"info": 2, "warning": 5, "critical": 8}[m.Severity]})
 		// the token in a header, not in the URL: errors of the HTTP client name the URL
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, s.HookURL, bytes.NewReader(body))
 		if err == nil {
@@ -215,7 +246,7 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 		}
 	default:
 		body, _ := json.Marshal(map[string]any{"source": "pk95patch", "severity": m.Severity, "status": m.Details.StatusOf(m.Severity),
-			"title": m.Title, "body": m.Body, "details": m.Details, "host": m.Host, "ts": time.Now().Unix()})
+			"title": m.Title, "body": m.Body, "details": m.Details, "host": m.Host, "client": m.client(), "ts": time.Now().Unix()})
 		req, err = http.NewRequestWithContext(ctx, http.MethodPost, s.HookURL, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -227,7 +258,10 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+	// redirects are not followed: the client would turn the POST into a GET without the message, get
+	// a 200 for it and carry the Gotify token to the other host
+	hc := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := hc.Do(req)
 	if err != nil {
 		if s.HookToken != "" {
 			return errors.New(strings.ReplaceAll(err.Error(), s.HookToken, "…"))
@@ -235,6 +269,10 @@ func sendHook(ctx context.Context, s Settings, m Message) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if to, err := resp.Location(); err == nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// only scheme and host: the path may be a secret
+		return fmt.Errorf("die Adresse leitet weiter auf %s://%s (HTTP %d) – bitte die endgültige Adresse eintragen", to.Scheme, to.Host, resp.StatusCode)
+	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
 		return fmt.Errorf("HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(b)))

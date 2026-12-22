@@ -46,9 +46,12 @@ pk_dc_owner() {
 }
 # pk_dc_trusted PATH: PATH and every directory above it belong to such a user and nobody else
 # can write there (group write only for root's or the docker group, world write only on sticky
-# directories). Otherwise a local user could change the compose file root runs.
+# directories above, no ACLs for others). Otherwise a local user could change the compose file root
+# runs. A project directory writable for everyone does not pass, sticky or not: anybody could add
+# an .env after the check.
 pk_dc_trusted() {
 	pdg=$(getent group docker 2>/dev/null | cut -d: -f3)
+	pdt=$1
 	pdp=$1
 	while :; do
 		# shellcheck disable=SC2046
@@ -56,9 +59,12 @@ pk_dc_trusted() {
 		[ $# -eq 3 ] || return 1
 		pk_dc_owner "$2" || return 1
 		case $1 in
-		d????????[tT]*) ;;
+		d????????[tT]*) [ "$pdp" != "$pdt" ] || return 1 ;;
 		????????w*) return 1 ;;
-		?????w*) [ "$3" = 0 ] || [ "$3" = "${pdg:-x}" ] || return 1 ;;
+		?????w*)
+			[ "$3" = 0 ] || [ "$3" = "${pdg:-x}" ] || return 1
+			! pk_acl_open "$pdp" -maxdepth 0 || return 1
+			;;
 		esac
 		[ "$pdp" = / ] && return 0
 		pdp=$(dirname "$pdp")

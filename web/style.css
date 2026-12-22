@@ -1666,7 +1666,7 @@ tr.row-link, .toner.row-link { cursor: pointer; }
   .pt-one .ds-name .row-main { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 .pt-tab .ds-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pt-tab button.row-main { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.pt-tab button.row-main, .resp button.row-main { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .outlook.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @container (max-width: 980px) {
   .outlook.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -1721,4 +1721,3 @@ tr.row-link, .toner.row-link { cursor: pointer; }
 .sheet-body .demo-note { margin: 0 0 20px; }
 :root[data-theme="dark"] .demo-note { border-color: var(--c800); background: rgba(27, 65, 118, 0.2); color: var(--c200); }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .demo-note { border-color: var(--c800); background: rgba(27, 65, 118, 0.2); color: var(--c200); } }
-.toasts[popover] { top: auto; left: auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; }

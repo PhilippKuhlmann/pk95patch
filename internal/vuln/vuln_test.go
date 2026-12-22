@@ -269,7 +269,7 @@ func TestOSVQueryBatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/querybatch":
-			_, _ = w.Write([]byte(`{"results":[{"vulns":[{"id":"A"},{"id":"B"}],"next_page_token":"p2"},{}]}`))
+			_, _ = w.Write([]byte(`{"results":[{"vulns":[{"id":"A","modified":"2026-11-20T01:19:15.099797975Z"},{"id":"B"}],"next_page_token":"p2"},{}]}`))
 		case "/v1/query":
 			_, _ = w.Write([]byte(`{"vulns":[{"id":"C"}]}`))
 		case "/v1/vulns/A":
@@ -284,7 +284,7 @@ func TestOSVQueryBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 2 || len(res[0]) != 3 || res[0][2] != "C" || len(res[1]) != 0 {
+	if len(res) != 2 || len(res[0]) != 3 || res[0][2].ID != "C" || res[0][0].Modified != "2026-11-20T01:19:15.099797975Z" || len(res[1]) != 0 {
 		t.Errorf("res = %v", res)
 	}
 	r, err := c.Get(context.Background(), "A")

@@ -44,7 +44,7 @@ func TestPasskeys(t *testing.T) {
 		ck := w.Result().Cookies()[0]
 		return map[string]string{"Cookie": ck.Name + "=" + ck.Value, "X-PK95": "1", "Origin": origin}
 	}
-	auth := session(do(t, s, "POST", "/api/login", `{"username":"admin","password":"`+pw+`"}`, nil))
+	auth := session(do(t, s, "POST", "/api/login", `{"username":"admin","password":"`+pw+`"}`, page))
 	if answer(t, do(t, s, "GET", "/api/session", "", nil))["passkeys"] != false {
 		t.Error("passkeys offered although there are none")
 	}
@@ -73,7 +73,7 @@ func TestPasskeys(t *testing.T) {
 		t.Errorf("challenge used twice: %d", code)
 	}
 	loginChallenge := func() string {
-		return answer(t, do(t, s, "POST", "/api/login/passkey/begin", "{}", nil))["challenge"].(string)
+		return answer(t, do(t, s, "POST", "/api/login/passkey/begin", "{}", page))["challenge"].(string)
 	}
 	if code := add(webauthntest.New(-7, origin), loginChallenge(), auth); code != http.StatusBadRequest {
 		t.Errorf("registration with a login challenge (no password): %d", code)
@@ -89,7 +89,7 @@ func TestPasskeys(t *testing.T) {
 	login := func(a *webauthntest.Authenticator, challenge, handle string) *httptest.ResponseRecorder {
 		client, data, sig := a.Get(challenge)
 		return do(t, s, "POST", "/api/login/passkey", body(t, map[string]any{"id": b64(a.ID), "client_data": b64(client), "auth_data": b64(data),
-			"signature": b64(sig), "user_handle": b64(handle)}), map[string]string{"Origin": origin})
+			"signature": b64(sig), "user_handle": b64(handle)}), map[string]string{"Origin": origin, "X-PK95": "1"})
 	}
 	ch = loginChallenge()
 	other := session(login(key, ch, "pk95patch-1"))

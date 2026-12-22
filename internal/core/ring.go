@@ -18,6 +18,10 @@ import (
 // they first appeared. A failed installation in the earlier ring stops the later one until a
 // later installation there succeeds.
 
+// ringLookback: installations of the earlier ring count that long (they are kept in the job
+// history accordingly, whatever the retention setting says).
+const ringLookback = 120 * 24 * time.Hour
+
 // RingInfo explains the ring for the UI (HostDetail.Policy.Ring).
 type RingInfo struct {
 	After   string   `json:"after"` // name of the earlier policy
@@ -66,7 +70,7 @@ func (c *Core) ringOf(g model.Group, now time.Time) *ringState {
 			}
 		}
 	}
-	from := now.AddDate(0, 0, -120).Unix()
+	from := now.Add(-ringLookback).Unix()
 	jobs, _ := c.St.JobsCreated(from, now.Unix()+1, []string{model.JobUpgrade, model.JobRelease})
 	last := map[string]model.Job{} // newest finished installation per host
 	for _, j := range jobs {
@@ -83,7 +87,9 @@ func (c *Core) ringOf(g model.Group, now time.Time) *ringState {
 			}
 			last[j.HostID] = j
 		case model.JobFailed:
-			last[j.HostID] = j
+			if j.Started > 0 { // a job that never ran (client offline) says nothing about the update
+				last[j.HostID] = j
+			}
 		}
 	}
 	// Windows lists an update as installed only after the restart, so the job seldom has it; the

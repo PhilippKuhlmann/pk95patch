@@ -74,7 +74,7 @@ func (s *Server) beginPasskey(w http.ResponseWriter, r *http.Request) {
 		fieldErrs(w, map[string]string{"name": m})
 		return
 	}
-	done := s.attempt(s.clientIP(r), acctKey(u.Username))
+	done := s.attempt(ownKey(r))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
@@ -184,7 +184,7 @@ func (s *Server) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deny := func(reason, msg string) {
-		log.Printf("passkey login from %s: %s", ip, reason)
+		s.loginFailed(ip, "passkey: "+reason, "mit Passkey")
 		s.failed(ip)
 		writeErr(w, http.StatusUnauthorized, msg)
 	}

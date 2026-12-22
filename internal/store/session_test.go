@@ -77,3 +77,36 @@ func TestSessionLimits(t *testing.T) {
 	_, _ = s.db.Exec("UPDATE sessions SET expires_at = ? WHERE token_hash = ?", time.Now().Unix()-1, hashToken("short"))
 	gone("short")
 }
+
+// A password that changed since it was checked neither opens a session nor changes the password.
+func TestPasswordChecked(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	uid, _ := s.CreateUser("admin", "old")
+	before, _ := s.UserByID(uid)
+	for _, tok := range []string{"mine", "other"} {
+		if err := s.CreatePasswordSession(tok, before, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetPassword(uid, "old", "new", "mine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreatePasswordSession("late", before, time.Hour); !errors.Is(err, ErrNotFound) {
+		t.Errorf("session with the old password: %v", err)
+	}
+	if err := s.SetPassword(uid, "old", "evil", "late"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("change with the old password: %v", err)
+	}
+	if u, _ := s.UserByID(uid); u.Hash != "new" {
+		t.Errorf("hash = %q", u.Hash)
+	}
+	for tok, want := range map[string]bool{"mine": true, "other": false, "late": false} {
+		if _, err := s.Session(tok, SessionLimits{}); (err == nil) != want {
+			t.Errorf("%s: %v", tok, err)
+		}
+	}
+}

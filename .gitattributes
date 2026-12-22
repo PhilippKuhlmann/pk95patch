@@ -1,0 +1,2 @@
+# Scripts and templates are embedded and run on Linux: never CRLF, whatever git is set to.
+* text=auto eol=lf

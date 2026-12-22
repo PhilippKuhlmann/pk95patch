@@ -152,7 +152,7 @@ var statusEmoji = map[string]string{"ok": "✅", "warning": "⚠️", "error": "
 // telegramText renders the message for Telegram (HTML parse mode, at most 4096 characters).
 func telegramText(m Message) string {
 	e := html.EscapeString
-	head := statusEmoji[m.Details.StatusOf(m.Severity)] + " <b>" + e(m.Title) + "</b>"
+	head := statusEmoji[m.Details.StatusOf(m.Severity)] + " <b>" + e(m.headline()) + "</b>"
 	var parts []string
 	if body := strings.TrimSpace(m.Body); body != "" {
 		parts = append(parts, e(body))

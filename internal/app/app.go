@@ -101,6 +101,9 @@ func Run(ctx context.Context, cfg Config) error {
 		opt.Fingerprint, opt.PubKeyPin, opt.Pinned = info.fingerprint, info.pin, !info.trusted
 		tlsCfg = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 		log.Printf("certificate SHA-256 fingerprint %s (trusted by system CAs: %v)", info.fingerprint, info.trusted)
+		if opt.CustomPinned = !info.trusted && !info.own; opt.CustomPinned {
+			log.Printf("WARNING: this system does not trust the custom certificate (unknown CA, chain missing in cert.pem or expired): agents installed now pin exactly this certificate and lose contact when it is renewed. Add the CA to this system and to the clients, restart, then install agents")
+		}
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
@@ -140,7 +143,7 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Printf("report start: %v", err)
 	}
 	if cfg.HTTPRedirect != "" && !cfg.NoTLS {
-		redir := &http.Server{Addr: cfg.HTTPRedirect, Handler: redirectHandler(cfg.Listen), ReadHeaderTimeout: 10 * time.Second}
+		redir := redirectServer(cfg)
 		go func() {
 			if err := redir.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("http redirect: %v", err)
@@ -173,6 +176,13 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Printf("core did not stop within 15 s")
 	}
 	return runErr
+}
+
+// redirectServer is the plain-HTTP port. It has short timeouts: nobody needs it for longer than one
+// answer, and idle connections would use up the file descriptors of the application.
+func redirectServer(cfg Config) *http.Server {
+	return &http.Server{Addr: cfg.HTTPRedirect, Handler: redirectHandler(cfg.Listen), MaxHeaderBytes: 64 << 10,
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second}
 }
 
 // redirectHandler sends every plain-HTTP request to HTTPS. It never serves the application

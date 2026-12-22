@@ -25,6 +25,9 @@ func guestsText(p *hostscript.PVEInfo) string {
 	return strings.Join(parts, " und ")
 }
 
+// pveSilent: the host script could not ask Proxmox (PVEInfo.Unknown).
+const pveSilent = "Proxmox antwortet nicht – ob Gäste oder Aufgaben laufen, ist unbekannt."
+
 // verbTasks: "läuft 1 Aufgabe" / "laufen 3 Aufgaben".
 func verbTasks(n int) string {
 	if n == 1 {
@@ -51,6 +54,9 @@ func (c *Core) RebootHold(h model.Host, g model.Group, manual bool) string {
 			return "Die Richtlinie startet Proxmox-Server nicht automatisch neu."
 		}
 		return "Die Richtlinie startet Proxmox-Knoten nicht automatisch neu."
+	}
+	if p.Unknown {
+		return pveSilent
 	}
 	if p.Product == "pbs" {
 		if p.Tasks > 0 {
@@ -109,6 +115,19 @@ func (c *Core) RebootHold(h model.Host, g model.Group, manual bool) string {
 	return ""
 }
 
+// queueReboot queues an automatic restart unless RebootHold stands against it (hold). Both
+// happen under one lock: two nodes of a cluster whose upgrades end at the same moment would
+// otherwise not see each other's restart.
+func (c *Core) queueReboot(h model.Host, g model.Group, trigger string, until int64, manual bool) (hold string, err error) {
+	c.rebootMu.Lock()
+	defer c.rebootMu.Unlock()
+	if hold = c.RebootHold(h, g, manual); hold != "" {
+		return hold, nil
+	}
+	_, err = c.EnqueueUntil(h.ID, model.JobReboot, model.JobParams{Guard: true}, trigger, until)
+	return "", err
+}
+
 // pendingReboot runs in an already handled maintenance window: a host that still needs a
 // restart (held back earlier, e.g. while another cluster node rebooted) gets it as soon as
 // the rules allow, once per window.
@@ -118,19 +137,20 @@ func (c *Core) pendingReboot(h model.Host, g model.Group, st HostState, now time
 		return false
 	}
 	trigger := "Richtlinie „" + g.Name + "“"
-	if hold := c.RebootHold(h, g, false); hold != "" {
+	hold, err := c.queueReboot(h, g, trigger, end, false)
+	if hold != "" {
 		if st.RebootHeld != start.Unix() {
 			c.updateState(h.ID, func(s *HostState) { s.RebootHeld = start.Unix() })
 			c.Alert("reboot_failed", "warning", h.Name, "Neustart zurückgestellt", hold)
 		}
 		// guests may have been migrated, tasks finished meanwhile: look again every 15 minutes
-		if p := st.Inv.PVE; p != nil && p.Guests()+p.Tasks > 0 && now.Sub(time.Unix(st.Scanned, 0)) > 15*time.Minute {
+		if p := st.Inv.PVE; p != nil && (p.Unknown || p.Guests()+p.Tasks > 0) && now.Sub(time.Unix(st.Scanned, 0)) > 15*time.Minute {
 			_, err := c.EnqueueUntil(h.ID, model.JobScan, model.JobParams{}, trigger, end)
 			return err == nil
 		}
 		return false
 	}
-	if _, err := c.EnqueueUntil(h.ID, model.JobReboot, model.JobParams{Guard: true}, trigger, end); err != nil {
+	if err != nil {
 		return false
 	}
 	c.updateState(h.ID, func(s *HostState) { s.RebootTried = start.Unix() })

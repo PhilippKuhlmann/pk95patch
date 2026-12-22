@@ -6,8 +6,10 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -18,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +43,9 @@ type Options struct {
 	Fingerprint string // SHA-256 of the server certificate as AA:BB:… ("" without TLS)
 	PubKeyPin   string // base64 SHA-256 of the certificate's public key
 	Pinned      bool   // self-signed: the agent command pins it
+	// CustomPinned: a certificate of the user's own, but this system does not trust it, so agents
+	// pin it – and lose contact when it is renewed.
+	CustomPinned bool
 	// TrustedProxies (PK95_TRUSTED_PROXIES): only these senders may say who the client is. Empty:
 	// any private or loopback sender, its last entry (proxy.go).
 	TrustedProxies []netip.Prefix
@@ -62,6 +68,10 @@ type Server struct {
 	agentMu  sync.Mutex
 	agentLim map[string]*agentRate // per agent host: requests (agentAuth)
 
+	regs       quota // registrations of agents (register)
+	demoLogins quota // sign-ins of the public demo (login)
+	failEvents quota // events about failed sign-ins (loginFailed)
+
 	routeList []route
 }
 
@@ -69,7 +79,8 @@ type route struct{ pattern, access string }
 
 // New builds the handler.
 func New(c *core.Core, agents *agentdist.Catalog, web fs.FS, opt Options) *Server {
-	s := &Server{C: c, Agents: agents, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, challenges: webauthn.NewChallenges(), agentLim: map[string]*agentRate{}}
+	s := &Server{C: c, Agents: agents, Web: web, Opt: opt, mux: http.NewServeMux(), fails: map[string][]time.Time{}, challenges: webauthn.NewChallenges(), agentLim: map[string]*agentRate{},
+		regs: quota{window: time.Hour, total: 1000}, demoLogins: quota{window: 15 * time.Minute, total: 2000}, failEvents: quota{window: time.Hour, total: 20}}
 	s.routes()
 	return s
 }
@@ -94,6 +105,9 @@ func (s *Server) routes() {
 	m := s.mux
 	pub := func(p string, h http.HandlerFunc) {
 		s.routeList = append(s.routeList, route{p, "public"})
+		if strings.HasPrefix(p, "POST /api/") {
+			h = csrfGuard(h) // other sites must not sign anybody out (or in)
+		}
 		m.HandleFunc(p, h)
 	}
 	a := func(p string, h http.HandlerFunc) {
@@ -247,6 +261,14 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	return true
 }
 
+// unavailable answers when the database could not be asked. Not 401: agents would throw their
+// result away and the page would sign the user out.
+func unavailable(w http.ResponseWriter, what string, err error) {
+	log.Printf("%s: %v", what, err)
+	w.Header().Set("Retry-After", "10")
+	writeErr(w, http.StatusServiceUnavailable, "Die Datenbank ist gerade nicht erreichbar. Details stehen im Protokoll des Servers.")
+}
+
 func ok(w http.ResponseWriter) { writeJSON(w, http.StatusOK, map[string]any{"ok": true}) }
 
 func randomToken(n int) string {
@@ -299,6 +321,21 @@ func (s *Server) clientIP(r *http.Request) string {
 
 type ctxKey struct{}
 
+// fromPage: the request reads, or has the header X-PK95: 1, which other sites cannot send.
+func fromPage(r *http.Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || r.Header.Get("X-PK95") == "1"
+}
+
+func csrfGuard(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !fromPage(r) {
+			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
+			return
+		}
+		next(w, r)
+	}
+}
+
 // auth requires a session; mutating requests also need the header X-PK95: 1 (CSRF guard).
 func (s *Server) auth(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -308,11 +345,15 @@ func (s *Server) auth(next http.HandlerFunc) http.Handler {
 			return
 		}
 		u, err := s.C.St.SessionUser(c.Value, s.C.SessionLimits())
-		if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusUnauthorized, "Sitzung abgelaufen, bitte neu anmelden.")
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("X-PK95") != "1" {
+		if err != nil {
+			unavailable(w, "session", err)
+			return
+		}
+		if !fromPage(r) {
 			writeErr(w, http.StatusForbidden, "Anfrage abgelehnt.")
 			return
 		}
@@ -332,7 +373,11 @@ func currentUser(r *http.Request) store.User {
 func SetupCodePath(dataDir string) string { return filepath.Join(dataDir, "setup-code") }
 
 func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	n, _ := s.C.St.UserCount()
+	n, err := s.C.St.UserCount()
+	if err != nil {
+		unavailable(w, "session", err)
+		return
+	}
 	resp := map[string]any{"setup": n == 0, "version": s.C.Opt.Version, "instance": s.C.InstanceName(), "demo": s.C.Opt.Demo}
 	resp["passkeys"], _ = s.C.St.HasPasskeys() // offer them on the login page
 	if s.C.Opt.Public {
@@ -340,7 +385,12 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
 		// checked first: a use must not bring a session back that has already ended
-		if ss, err := s.C.St.Session(c.Value, s.C.SessionLimits()); err == nil {
+		ss, err := s.C.St.Session(c.Value, s.C.SessionLimits())
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			unavailable(w, "session", err) // "no user" would end the session in the page
+			return
+		}
+		if err == nil {
 			if userActive(r) {
 				_ = s.C.St.TouchSession(c.Value)
 				ss, _ = s.C.St.Session(c.Value, s.C.SessionLimits())
@@ -493,7 +543,38 @@ func acctKey(name string) string {
 	return "user:" + name
 }
 
-const tooMany = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
+// ownKey is the limiter key for passwords asked of somebody already signed in. It counts per
+// session: failed sign-ins of strangers must not keep the owner from changing the password, nor
+// one stolen session from another.
+func ownKey(r *http.Request) string {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return "session:"
+	}
+	h := sha256.Sum256([]byte(c.Value))
+	return "session:" + hex.EncodeToString(h[:])
+}
+
+const (
+	tooMany        = "Zu viele Fehlversuche. Bitte 15 Minuten warten."
+	tooManyPasskey = "Zu viele Fehlversuche für dieses Konto. Bitte 15 Minuten warten oder mit einem Passkey anmelden."
+	tooManyLogins  = "Zu viele Anmeldungen von dieser Adresse. Bitte 15 Minuten warten."
+	// demoLoginMax: sign-ins to the public demo per address and 15 minutes (each stores a session)
+	demoLoginMax = 30
+)
+
+// loginFailed notes a failed sign-in in the log (every one, e.g. for fail2ban) and in the events (one
+// per address and hour: the log of events is for people). Never pass what was typed as the name of an
+// unknown account: sometimes it is the password.
+func (s *Server) loginFailed(ip, reason, who string) {
+	log.Printf("login failed from %s: %s", ip, reason)
+	if s.C.Opt.Public { // visitors would see each other's addresses
+		return
+	}
+	if _, ok := s.failEvents.take(time.Now(), quotaKey{limKey(ip), 1}); ok {
+		s.C.Event("info", "System", "Anmeldung fehlgeschlagen", "Von "+ip+", "+who+". Weitere Fehlversuche dieser Adresse stehen eine Stunde lang nur im Protokoll des Servers.")
+	}
+}
 
 func (s *Server) secureCookie(r *http.Request) bool {
 	return s.Opt.Secure || (s.fromProxy(r) && strings.EqualFold(firstValue(r.Header.Get("X-Forwarded-Proto")), "https"))
@@ -504,9 +585,13 @@ func (s *Server) startSession(w http.ResponseWriter, r *http.Request, userID int
 	if err := s.C.St.CreateSession(tok, userID, sessionTTL); err != nil {
 		return err
 	}
+	s.setCookie(w, r, tok)
+	return nil
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, tok string) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true, Secure: s.secureCookie(r),
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
-	return nil
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -515,30 +600,57 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// also per account: behind a proxy the client address may not be trustworthy
-	keys := []string{s.clientIP(r), acctKey(req.Username)}
+	ip := s.clientIP(r)
+	keys := []string{ip, acctKey(req.Username)}
 	if s.C.Opt.Public {
 		keys = keys[:1] // everybody uses the same account: nobody may lock it for the others
+		if _, ok := s.demoLogins.take(time.Now(), quotaKey{limKey(ip), demoLoginMax}); !ok {
+			writeErr(w, http.StatusTooManyRequests, tooManyLogins)
+			return
+		}
 	}
 	done := s.attempt(keys...)
 	if done == nil {
-		writeErr(w, http.StatusTooManyRequests, tooMany)
+		msg := tooMany
+		if has, _ := s.C.St.HasPasskeys(); has && !s.limited(ip) { // only the account is blocked
+			msg = tooManyPasskey
+		}
+		writeErr(w, http.StatusTooManyRequests, msg)
 		return
 	}
 	u, err := s.C.St.UserByName(strings.TrimSpace(req.Username))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		done(true)
+		unavailable(w, "login", err)
+		return
+	}
 	hash := u.Hash
 	if err != nil {
 		hash = dummyHash()
 	}
-	if !checkPassword(hash, req.Password) || err != nil {
+	valid := checkPassword(hash, req.Password) && err == nil
+	tok := randomToken(32)
+	if valid {
+		err = s.C.St.CreatePasswordSession(tok, u, sessionTTL)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			done(true)
+			internalErr(w, "login", err)
+			return
+		}
+		valid = err == nil // not found: the password was changed while it was checked
+	}
+	if !valid {
+		reason, who := "unknown user name", "unbekannter Benutzername"
+		if u.ID != 0 {
+			reason, who = "wrong password for "+strconv.Quote(u.Username), "Konto „"+u.Username+"“"
+		}
+		s.loginFailed(ip, reason, who)
 		time.Sleep(400 * time.Millisecond)
 		writeErr(w, http.StatusUnauthorized, "Benutzername oder Passwort falsch.")
 		return
 	}
 	done(true)
-	if err := s.startSession(w, r, u.ID); err != nil {
-		internalErr(w, "login", err)
-		return
-	}
+	s.setCookie(w, r, tok)
 	writeJSON(w, http.StatusOK, map[string]any{"user": u.Username})
 }
 
@@ -625,7 +737,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u := currentUser(r)
-	done := s.attempt(s.clientIP(r), acctKey(u.Username))
+	done := s.attempt(ownKey(r))
 	if done == nil {
 		writeErr(w, http.StatusTooManyRequests, tooMany)
 		return
@@ -645,10 +757,22 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, _ := r.Cookie(cookieName)
-	if err := s.C.St.SetPassword(u.ID, hash, c.Value); err != nil {
+	err = s.C.St.SetPassword(u.ID, u.Hash, hash, c.Value)
+	if errors.Is(err, store.ErrNotFound) {
+		fieldErrs(w, map[string]string{"old": "Das Passwort wurde gerade an anderer Stelle geändert."})
+		return
+	}
+	if err != nil {
 		internalErr(w, "password", err)
 		return
 	}
+	ip := s.clientIP(r)
+	log.Printf("password changed from %s", ip)
+	body := "Konto „" + u.Username + "“, von " + ip + ". Alle anderen Anmeldungen wurden beendet."
+	if list, err := s.C.St.Passkeys(u.ID); err == nil && len(list) > 0 {
+		body += " Eingerichtete Passkeys bleiben gültig – unbekannte bitte entfernen."
+	}
+	s.C.Event("info", "System", "Passwort geändert", body)
 	ok(w)
 }
 

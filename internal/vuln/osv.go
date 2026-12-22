@@ -6,11 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -27,7 +29,18 @@ type Query struct {
 type OSVClient struct {
 	Base string // default https://api.osv.dev
 	HTTP *http.Client
+	service
 }
+
+// Hit is a vulnerability OSV lists for a version. Modified tells when its record last changed: a
+// cached record from before (e.g. without the fix published since) is out of date.
+type Hit struct {
+	ID       string `json:"id"`
+	Modified string `json:"modified,omitempty"`
+}
+
+// ErrNoRecord: OSV has no record with this ID.
+var ErrNoRecord = errors.New("kein Eintrag")
 
 func (c *OSVClient) base() string {
 	if c.Base == "" {
@@ -36,8 +49,8 @@ func (c *OSVClient) base() string {
 	return strings.TrimRight(c.Base, "/")
 }
 
-// QueryBatch returns the vulnerability IDs per query (same order). At most 1000 queries.
-func (c *OSVClient) QueryBatch(ctx context.Context, qs []Query) ([][]string, error) {
+// QueryBatch returns the vulnerabilities per query (same order). At most 1000 queries.
+func (c *OSVClient) QueryBatch(ctx context.Context, qs []Query) ([][]Hit, error) {
 	type pkg struct {
 		Name      string `json:"name"`
 		Ecosystem string `json:"ecosystem"`
@@ -53,26 +66,22 @@ func (c *OSVClient) QueryBatch(ctx context.Context, qs []Query) ([][]string, err
 		body.Queries = append(body.Queries, q{Package: pkg{Name: x.Name, Ecosystem: x.Ecosystem}, Version: x.Version})
 	}
 	b, _ := json.Marshal(body)
-	out := make([][]string, len(qs))
+	out := make([][]Hit, len(qs))
 	// pages: a result with next_page_token is asked again for that query only
 	var res struct {
 		Results []struct {
-			Vulns []struct {
-				ID string `json:"id"`
-			} `json:"vulns"`
+			Vulns         []Hit  `json:"vulns"`
 			NextPageToken string `json:"next_page_token"`
 		} `json:"results"`
 	}
 	if err := c.post(ctx, "/v1/querybatch", b, &res); err != nil {
 		return nil, err
 	}
+	if len(res.Results) != len(qs) { // a missing answer must not look like "no vulnerabilities"
+		return nil, fmt.Errorf("OSV: %d Antworten auf %d Anfragen", len(res.Results), len(qs))
+	}
 	for i, r := range res.Results {
-		if i >= len(out) {
-			break
-		}
-		for _, v := range r.Vulns {
-			out[i] = append(out[i], v.ID)
-		}
+		out[i] = r.Vulns
 		token := r.NextPageToken
 		for page := 0; token != "" && page < 20; page++ {
 			more, next, err := c.queryPage(ctx, qs[i], token)
@@ -86,23 +95,17 @@ func (c *OSVClient) QueryBatch(ctx context.Context, qs []Query) ([][]string, err
 	return out, nil
 }
 
-func (c *OSVClient) queryPage(ctx context.Context, x Query, token string) ([]string, string, error) {
+func (c *OSVClient) queryPage(ctx context.Context, x Query, token string) ([]Hit, string, error) {
 	b, _ := json.Marshal(map[string]any{"package": map[string]string{"name": x.Name, "ecosystem": x.Ecosystem},
 		"version": x.Version, "page_token": token})
 	var res struct {
-		Vulns []struct {
-			ID string `json:"id"`
-		} `json:"vulns"`
+		Vulns         []Hit  `json:"vulns"`
 		NextPageToken string `json:"next_page_token"`
 	}
 	if err := c.post(ctx, "/v1/query", b, &res); err != nil {
 		return nil, "", err
 	}
-	ids := make([]string, 0, len(res.Vulns))
-	for _, v := range res.Vulns {
-		ids = append(ids, v.ID)
-	}
-	return ids, res.NextPageToken, nil
+	return res.Vulns, res.NextPageToken, nil
 }
 
 func (c *OSVClient) post(ctx context.Context, path string, body []byte, out any) error {
@@ -111,8 +114,7 @@ func (c *OSVClient) post(ctx context.Context, path string, body []byte, out any)
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "pk95patch")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(ctx, c.HTTP, req, "OSV "+path)
 	if err != nil {
 		return err
 	}
@@ -159,12 +161,14 @@ func (c *OSVClient) Get(ctx context.Context, id string) (Record, error) {
 	if err != nil {
 		return r, err
 	}
-	req.Header.Set("User-Agent", "pk95patch")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(ctx, c.HTTP, req, "OSV "+id)
 	if err != nil {
 		return r, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return r, fmt.Errorf("OSV %s: %w", id, ErrNoRecord)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return r, fmt.Errorf("OSV %s: HTTP %d", id, resp.StatusCode)
 	}
@@ -320,6 +324,13 @@ func Assess(r Record, eco, pkg string) Finding {
 			f.Severity = normSev(s)
 		}
 	}
+	if f.Severity == SevUnknown {
+		// advisories of Rocky and Alma without a CVSS vector name it in the title: "Important: redis …"
+		switch p, _, _ := strings.Cut(r.Summary, ": "); p {
+		case "Critical", "Important", "Moderate", "Low":
+			f.Severity = normSev(p)
+		}
+	}
 	switch strings.ToLower(f.Urgency) {
 	case "unimportant", "negligible":
 		f.Severity = SevNone
@@ -329,6 +340,28 @@ func Assess(r Record, eco, pkg string) Finding {
 		f.URL = "https://www.cve.org/CVERecord?id=" + url.QueryEscape(f.ID)
 	}
 	return f
+}
+
+var streamRe = regexp.MustCompile(`\b([a-z][a-z0-9_-]*):(\d+(?:\.\d+)*)\b`)
+
+// OtherStream reports whether an advisory is about another module stream than the installed one:
+// "redis:7 security update" compares as newer than any redis 6, but no update leads there. Only
+// a stream the title names for this package counts; in doubt the advisory stays.
+func OtherStream(r Record, f Finding, pkg, upstream string) bool {
+	if !strings.Contains(f.Fixed, ".module") {
+		return false
+	}
+	other := false
+	for _, m := range streamRe.FindAllStringSubmatch(r.Summary, -1) {
+		if !strings.HasPrefix(pkg, m[1]) {
+			continue
+		}
+		if upstream == m[2] || strings.HasPrefix(upstream, m[2]+".") {
+			return false
+		}
+		other = true
+	}
+	return other
 }
 
 func firstLine(s string) string {

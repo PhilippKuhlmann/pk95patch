@@ -73,7 +73,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	rows, err := db.Query("SELECT key, value FROM cache WHERE key LIKE 'eol:%' OR key LIKE 'osv:%' OR key LIKE 'osvq:%' ORDER BY key")
+	rows, err := db.Query("SELECT key, value FROM cache WHERE key LIKE 'eol:%' OR key LIKE 'osv:%' OR key LIKE 'osvq2:%' ORDER BY key")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -102,10 +102,15 @@ func main() {
 				}
 			}
 			out.EOL[name] = l
-		case "osvq":
-			var l []string
+		case "osvq2":
+			var l []struct {
+				ID string `json:"id"`
+			}
 			err = json.Unmarshal([]byte(val), &l)
-			out.Queries[name] = l
+			out.Queries[name] = []string{}
+			for _, h := range l {
+				out.Queries[name] = append(out.Queries[name], h.ID)
+			}
 			f := strings.Split(name, "|")
 			asked[f[0]+"|"+f[1]] = true
 		case "osv":

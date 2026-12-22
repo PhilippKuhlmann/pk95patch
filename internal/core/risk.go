@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,8 @@ type SoftwareRisk struct {
 	Fixable int             `json:"fixable"` // findings with a fixed version
 	// FixCounts: findings with a fixed version per severity (what an update closes).
 	FixCounts map[string]int `json:"fix_counts"`
+	// Checked: no findings really means "none known" (OSV answered and covers the package).
+	Checked bool `json:"checked"`
 }
 
 // Risk is the assessment of a host (object "risk").
@@ -35,7 +38,13 @@ type Risk struct {
 	OS        *vuln.EOLStatus `json:"os,omitempty"`
 	Software  []SoftwareRisk  `json:"software"`
 	Error     string          `json:"error,omitempty"`
-	Partial   bool            `json:"partial,omitempty"` // not every record could be loaded yet
+	// Partial: something is missing – OSV did not answer for a version, or not every record could
+	// be loaded yet. Zero findings then mean nothing.
+	Partial bool `json:"partial,omitempty"`
+	// KnownVulns (critical with a fix) and KnownEOL (support state per item) are what notifications
+	// compare with. They come from complete assessments; nil: there was none yet.
+	KnownVulns []string          `json:"known_vulns"`
+	KnownEOL   map[string]string `json:"known_eol"`
 	// Docker: what the registries said about the images of the host's containers.
 	Docker []ImageCheck `json:"docker,omitempty"`
 }
@@ -54,8 +63,11 @@ func (c *Core) HostRisk(id string) Risk {
 		log.Printf("risk %s: %v", id, err)
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if cur, ok := c.risks[id]; ok {
+		return cur // assessed while we were reading: what we read is older
+	}
 	c.risks[id] = r
-	c.mu.Unlock()
 	return r
 }
 
@@ -89,8 +101,14 @@ func (c *Core) queueRisk(hostID string) {
 	}
 }
 
-// RefreshRisk assesses all hosts again (button "Jetzt abgleichen").
+// RefreshRisk assesses all hosts again with new answers (button "Jetzt abgleichen").
 func (c *Core) RefreshRisk() {
+	c.OSV.AskAgain()
+	c.EOL.AskAgain()
+	c.queueRisks()
+}
+
+func (c *Core) queueRisks() {
 	for _, h := range c.Hosts() {
 		c.queueRisk(h.ID)
 	}
@@ -99,12 +117,26 @@ func (c *Core) RefreshRisk() {
 func (c *Core) riskWorker(ctx context.Context) {
 	every := time.NewTicker(6 * time.Hour)
 	defer every.Stop()
+	retry := time.NewTicker(15 * time.Minute)
+	defer retry.Stop()
+	// stored by a version before 12/2026: without Checked, so everything would look not looked up
+	for _, h := range c.Hosts() {
+		if rk := c.HostRisk(h.ID); rk.Updated > 0 && rk.Online && rk.KnownVulns == nil {
+			c.queueRisk(h.ID)
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-every.C:
-			c.RefreshRisk()
+			c.queueRisks()
+		case <-retry.C:
+			for _, h := range c.Hosts() {
+				if rk := c.HostRisk(h.ID); rk.Partial || rk.Error != "" {
+					c.queueRisk(h.ID)
+				}
+			}
 		case id := <-c.riskQ:
 			c.mu.Lock()
 			delete(c.riskWant, id)
@@ -121,6 +153,8 @@ const (
 	ttlEOL    = 24 * time.Hour
 	ttlQuery  = 12 * time.Hour
 	ttlRecord = 7 * 24 * time.Hour
+	// ttlStale: without a new answer an older one still counts as complete for this long.
+	ttlStale = 3 * 24 * time.Hour
 	// maxFetch bounds the OSV records loaded per assessment; the rest follows next time.
 	maxFetch = 400
 )
@@ -144,11 +178,14 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 	}
 	var errs []string
 	now := c.now()
+	prev := c.HostRisk(hostID)
+	eolOK, osOK := true, true // every support date could be looked up
 	// end of life: the operating system and every software with a product
 	if prod, cyc := vuln.OSProduct(st.Inv.OS); prod != "" {
 		r.OSProduct = prod
 		if cycles, err := c.eolCycles(ctx, prod); err != nil {
 			errs = append(errs, err.Error())
+			eolOK, osOK = false, false
 		} else if cy, ok := vuln.MatchCycle(cycles, cyc); ok {
 			s := vuln.Judge(cy, now)
 			r.OS = &s
@@ -161,6 +198,7 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 			cycles, err := c.eolCycles(ctx, sw.EOLProduct)
 			if err != nil {
 				errs = append(errs, err.Error())
+				eolOK = false
 			} else if cy, ok := vuln.MatchCycle(cycles, sw.Upstream); ok {
 				s := vuln.Judge(cy, now)
 				s.Via = "upstream"
@@ -172,6 +210,8 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 			// from the distribution's archive: supported as long as the release is
 			s := vuln.ViaDistro(upstream, *r.OS, sw.Cycle)
 			sw.EOL = &s
+		case !sw.Vendor && !osOK:
+			// the distribution decides, and its date is missing: upstream's would be wrong
 		default:
 			sw.EOL = upstream
 		}
@@ -182,7 +222,7 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 	if eco != "" {
 		inv := st.Inv
 		inv.Installed = c.packages(hostID)
-		partial, err := c.osvAssess(ctx, eco, inv, r.Software)
+		partial, err := c.osvAssess(ctx, eco, inv, r.Software, prev.Software)
 		if err != nil {
 			errs = append(errs, err.Error())
 		}
@@ -195,16 +235,18 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 		slices.Sort(errs)
 		r.Error = strings.Join(slices.Compact(errs), "; ")
 	}
-	prev := c.HostRisk(hostID)
+	alerts := riskNews(prev, &r, eolOK)
 	c.putRisk(hostID, r)
-	if prev.Updated > 0 && prev.Online {
-		c.riskAlerts(hostID, prev, r)
+	if h, err := c.Host(hostID); err == nil {
+		for _, a := range alerts {
+			c.Alert(a.kind, a.severity, h.Name, a.title, a.body)
+		}
 	}
 }
 
 func (c *Core) eolCycles(ctx context.Context, product string) ([]vuln.EOLCycle, error) {
 	var cycles []vuln.EOLCycle
-	if ok, _ := c.St.CacheGet("eol:"+product, ttlEOL, &cycles); ok {
+	if ok, _ := c.St.CacheGet("eol:"+product, c.EOL.MaxAge(ttlEOL), &cycles); ok {
 		return cycles, nil
 	}
 	cycles, err := c.EOL.Product(ctx, product)
@@ -246,8 +288,9 @@ func queryOf(eco string, inv hostscript.Inventory, f vuln.Found) (vuln.Query, bo
 	return q, q.Name != "" && q.Version != ""
 }
 
-// osvAssess fills the vulnerabilities of the software entries.
-func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Inventory, sws []SoftwareRisk) (bool, error) {
+// osvAssess fills the vulnerabilities of the software entries. Where OSV does not answer, an entry
+// keeps the findings of prev, the assessment before. It reports whether something is missing.
+func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Inventory, sws, prev []SoftwareRisk) (bool, error) {
 	type ref struct {
 		q   vuln.Query
 		idx []int
@@ -266,12 +309,14 @@ func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Invento
 		}
 		byKey[k].idx = append(byKey[k].idx, i)
 	}
-	ids := map[string][]string{}
+	// "osvq2:": the answers with the time each record changed ("osvq:" had only the IDs)
+	hits := map[string][]vuln.Hit{}
+	partial := false
 	var ask []string
 	for _, k := range keys {
-		var list []string
-		if ok, _ := c.St.CacheGet("osvq:"+k, ttlQuery, &list); ok {
-			ids[k] = list
+		var list []vuln.Hit
+		if ok, _ := c.St.CacheGet("osvq2:"+k, c.OSV.MaxAge(ttlQuery), &list); ok {
+			hits[k] = list
 		} else {
 			ask = append(ask, k)
 		}
@@ -286,40 +331,57 @@ func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Invento
 		if err != nil {
 			firstErr = err
 			for _, k := range ask { // stale answers are better than none
-				var list []string
-				if ok, _ := c.St.CacheGet("osvq:"+k, 0, &list); ok {
-					ids[k] = list
+				var list []vuln.Hit
+				if ok, _ := c.St.CacheGet("osvq2:"+k, ttlStale, &list); ok {
+					hits[k] = list
+				} else {
+					partial = true
+					if ok, _ := c.St.CacheGet("osvq2:"+k, 0, &list); ok {
+						hits[k] = list
+					}
 				}
 			}
 		} else {
 			for i, k := range ask {
 				list := res[i]
 				if list == nil {
-					list = []string{}
+					list = []vuln.Hit{}
 				}
-				ids[k] = list
-				_ = c.St.CachePut("osvq:"+k, list)
+				hits[k] = list
+				_ = c.St.CachePut("osvq2:"+k, list)
 			}
 		}
 	}
 	// records: cached or fetched (bounded, a few in parallel)
-	var need []string
+	var need []vuln.Hit
 	seen := map[string]bool{}
 	for _, k := range keys {
-		for _, id := range ids[k] {
-			if !seen[id] {
-				seen[id] = true
-				need = append(need, id)
+		for _, h := range hits[k] {
+			if !seen[h.ID] {
+				seen[h.ID] = true
+				need = append(need, h)
 			}
 		}
 	}
-	recs, partial, err := c.records(ctx, need)
+	recs, err := c.records(ctx, need)
 	if err != nil && firstErr == nil {
 		firstErr = err
 	}
 	for _, k := range keys {
 		ref := byKey[k]
-		list := slices.Clone(ids[k])
+		if _, ok := hits[k]; !ok {
+			for _, i := range ref.idx {
+				keepFindings(&sws[i], prev)
+			}
+			continue
+		}
+		list, complete := make([]string, 0, len(hits[k])), true
+		for _, h := range hits[k] {
+			list = append(list, h.ID)
+			if _, ok := recs[h.ID]; !ok {
+				complete, partial = false, true
+			}
+		}
 		// per-CVE records first, so advisories covering the same CVEs can be dropped
 		slices.SortStableFunc(list, func(a, b string) int { return advisoryRank(a) - advisoryRank(b) })
 		found := map[string]*vuln.Finding{}
@@ -330,7 +392,7 @@ func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Invento
 				continue
 			}
 			f := vuln.Assess(r, eco, ref.q.Name)
-			if f.Severity == vuln.SevNone {
+			if f.Severity == vuln.SevNone || vuln.OtherStream(r, f, ref.q.Name, sws[ref.idx[0]].Upstream) {
 				continue
 			}
 			if advisoryRank(id) > 0 {
@@ -389,6 +451,7 @@ func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Invento
 		for _, i := range ref.idx {
 			sw := &sws[i]
 			sw.Vulns = out
+			sw.Checked = len(out) > 0 || complete && vuln.Covered(eco, sw.Found)
 			sw.Counts, sw.FixCounts = map[string]int{}, map[string]int{}
 			sw.Fixable = 0
 			for _, f := range out {
@@ -403,6 +466,16 @@ func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Invento
 	return partial, firstErr
 }
 
+// keepFindings copies the findings of the same installed version from the assessment before.
+func keepFindings(sw *SoftwareRisk, prev []SoftwareRisk) {
+	for _, p := range prev {
+		if p.ID == sw.ID && p.Source == sw.Source && p.SourceVersion == sw.SourceVersion && p.Version == sw.Version && p.Vulns != nil {
+			sw.Vulns, sw.Counts, sw.FixCounts, sw.Fixable, sw.Checked = p.Vulns, p.Counts, p.FixCounts, p.Fixable, p.Checked
+			return
+		}
+	}
+}
+
 // advisoryRank orders per-CVE records (0) before advisories (1).
 func advisoryRank(id string) int {
 	for _, p := range []string{"CVE-", "DEBIAN-CVE-", "UBUNTU-CVE-"} {
@@ -413,19 +486,24 @@ func advisoryRank(id string) int {
 	return 1
 }
 
-// records returns the OSV records for ids from the cache or the API.
-func (c *Core) records(ctx context.Context, ids []string) (map[string]vuln.Record, bool, error) {
+// records returns the OSV records of hits from the cache or the API, as far as they can be loaded.
+func (c *Core) records(ctx context.Context, hits []vuln.Hit) (map[string]vuln.Record, error) {
 	out := map[string]vuln.Record{}
 	var fetch []string
-	for _, id := range ids {
+	for _, h := range hits {
 		var r vuln.Record
-		if ok, _ := c.St.CacheGet("osv:"+id, ttlRecord, &r); ok {
-			out[id] = r
+		ok, _ := c.St.CacheGet("osv:"+h.ID, ttlRecord, &r)
+		if ok && changedSince(h.Modified, r.Modified) {
+			// changed since we loaded it (often: the fix is out). Loaded a moment ago the service
+			// itself is behind: do not ask over and over.
+			ok, _ = c.St.CacheGet("osv:"+h.ID, time.Hour, &r)
+		}
+		if ok {
+			out[h.ID] = r
 		} else {
-			fetch = append(fetch, id)
+			fetch = append(fetch, h.ID)
 		}
 	}
-	partial := false
 	if len(fetch) > maxFetch {
 		// keep stale copies of the rest, fetch them next time
 		for _, id := range fetch[maxFetch:] {
@@ -434,7 +512,7 @@ func (c *Core) records(ctx context.Context, ids []string) (map[string]vuln.Recor
 				out[id] = r
 			}
 		}
-		fetch, partial = fetch[:maxFetch], true
+		fetch = fetch[:maxFetch]
 	}
 	var mu sync.Mutex
 	var firstErr error
@@ -449,6 +527,11 @@ func (c *Core) records(ctx context.Context, ids []string) (map[string]vuln.Recor
 			r, err := c.OSV.Get(ctx, id)
 			mu.Lock()
 			defer mu.Unlock()
+			if errors.Is(err, vuln.ErrNoRecord) {
+				// listed but gone: shown without details, not as a gap that never closes
+				out[id] = vuln.Record{ID: id}
+				return
+			}
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -464,35 +547,88 @@ func (c *Core) records(ctx context.Context, ids []string) (map[string]vuln.Recor
 		}(id)
 	}
 	wg.Wait()
-	if firstErr != nil {
-		partial = true
-	}
-	return out, partial, firstErr
+	return out, firstErr
 }
 
-// riskAlerts notifies about critical findings that became fixable and support ends reached
-// since the previous assessment (never on the first one: that would flood a new host).
-func (c *Core) riskAlerts(hostID string, prev, cur Risk) {
-	h, err := c.Host(hostID)
+// changedSince reports whether listed is a later time than loaded (RFC 3339; false when unknown).
+func changedSince(listed, loaded string) bool {
+	l, err := time.Parse(time.RFC3339, listed)
 	if err != nil {
-		return
+		return false
 	}
-	known := map[string]bool{}
+	r, err := time.Parse(time.RFC3339, loaded)
+	return err != nil || l.After(r)
+}
+
+type riskAlert struct{ kind, severity, title, body string }
+
+// supportItem is something whose support ends: the operating system or a program.
+type supportItem struct{ name, state, date string }
+
+func supportItems(r Risk) map[string]supportItem {
+	m := map[string]supportItem{}
+	if r.OS != nil {
+		m["os"] = supportItem{"Betriebssystem", r.OS.State, r.OS.EOL}
+	}
+	for _, sw := range r.Software {
+		if sw.EOL != nil && sw.EOL.Via != "os" {
+			m[sw.ID+" "+sw.Cycle] = supportItem{sw.Name + " " + sw.Cycle, sw.EOL.State, sw.EOL.EOL}
+		}
+	}
+	return m
+}
+
+func urgent(f vuln.Finding) bool { return f.Fixed != "" && f.Severity == vuln.SevCritical }
+
+// riskKnown returns what the assessment prev already knew (nil: nothing to compare with).
+func riskKnown(prev Risk) ([]string, map[string]string) {
+	if prev.KnownVulns != nil || prev.KnownEOL != nil || prev.Updated == 0 || !prev.Online || prev.Partial || prev.Error != "" {
+		return prev.KnownVulns, prev.KnownEOL
+	}
+	// stored by a version before 12/2026: complete, but without the lists
+	vulns, eol := []string{}, map[string]string{}
 	for _, sw := range prev.Software {
 		for _, f := range sw.Vulns {
-			if f.Fixed != "" && f.Severity == vuln.SevCritical {
-				known[f.ID] = true
+			if urgent(f) {
+				vulns = append(vulns, f.ID)
 			}
 		}
 	}
+	for k, it := range supportItems(prev) {
+		eol[k] = it.state
+	}
+	return vulns, eol
+}
+
+// riskNews returns the notifications about critical findings that became fixable and support ends
+// reached, and notes in cur what is known now. The first complete assessment only takes notes
+// (it would flood a new host), and what a failed lookup leaves out is not forgotten: it would be
+// "new" again afterwards.
+func riskNews(prev Risk, cur *Risk, eolOK bool) []riskAlert {
+	var out []riskAlert
+	known, knownEOL := riskKnown(prev)
+	now := []string{}
 	var lines []string
 	for _, sw := range cur.Software {
 		for _, f := range sw.Vulns {
-			if f.Fixed == "" || f.Severity != vuln.SevCritical || known[f.ID] {
+			if !urgent(f) || slices.Contains(now, f.ID) {
 				continue
 			}
-			known[f.ID] = true
-			lines = append(lines, fmt.Sprintf("%s in %s %s (behoben in %s)%s", f.ID, sw.Name, sw.Cycle, f.Fixed, prefix(" – ", f.Summary)))
+			now = append(now, f.ID)
+			if known != nil && !slices.Contains(known, f.ID) {
+				lines = append(lines, fmt.Sprintf("%s in %s %s (behoben in %s)%s", f.ID, sw.Name, sw.Cycle, f.Fixed, prefix(" – ", f.Summary)))
+			}
+		}
+	}
+	switch {
+	case !cur.Partial:
+		cur.KnownVulns = now
+	case known != nil:
+		cur.KnownVulns = slices.Clone(known)
+		for _, id := range now {
+			if !slices.Contains(known, id) {
+				cur.KnownVulns = append(cur.KnownVulns, id)
+			}
 		}
 	}
 	if len(lines) > 0 {
@@ -503,33 +639,31 @@ func (c *Core) riskAlerts(hostID string, prev, cur Risk) {
 		if len(lines) > 10 {
 			lines = append(lines[:10], fmt.Sprintf("… und %d weitere", len(lines)-10))
 		}
-		c.Alert("new_vuln", "critical", h.Name, title, strings.Join(lines, "\n")+"\nEin Update schließt sie.")
+		out = append(out, riskAlert{"new_vuln", "critical", title, strings.Join(lines, "\n") + "\nEin Update schließt sie."})
 	}
 	// support end: the operating system and the software, once per state change
-	type eolItem struct{ name, state, date string }
-	items := func(r Risk) map[string]eolItem {
-		m := map[string]eolItem{}
-		if r.OS != nil {
-			m["os"] = eolItem{"Betriebssystem", r.OS.State, r.OS.EOL}
-		}
-		for _, sw := range r.Software {
-			if sw.EOL != nil && sw.EOL.Via != "os" {
-				m[sw.ID+" "+sw.Cycle] = eolItem{sw.Name + " " + sw.Cycle, sw.EOL.State, sw.EOL.EOL}
-			}
-		}
-		return m
-	}
-	before, after := items(prev), items(cur)
-	for k, it := range after {
-		if it.state != vuln.EOLEnded && it.state != vuln.EOLSoon || before[k].state == it.state {
+	items := supportItems(*cur)
+	for _, k := range slices.Sorted(maps.Keys(items)) {
+		it := items[k]
+		if knownEOL == nil || it.state != vuln.EOLEnded && it.state != vuln.EOLSoon || knownEOL[k] == it.state {
 			continue
 		}
 		if it.state == vuln.EOLEnded {
-			c.Alert("eol", "critical", h.Name, "Support beendet: "+it.name, "Seit "+it.date+" gibt es keine Sicherheitsupdates mehr.")
+			out = append(out, riskAlert{"eol", "critical", "Support beendet: " + it.name, "Seit " + it.date + " gibt es keine Sicherheitsupdates mehr."})
 		} else {
-			c.Alert("eol", "warning", h.Name, "Support endet bald: "+it.name, "Support bis "+it.date+" – Upgrade einplanen.")
+			out = append(out, riskAlert{"eol", "warning", "Support endet bald: " + it.name, "Support bis " + it.date + " – Upgrade einplanen."})
 		}
 	}
+	if eolOK || knownEOL != nil {
+		cur.KnownEOL = map[string]string{}
+		if !eolOK {
+			maps.Copy(cur.KnownEOL, knownEOL)
+		}
+		for k, it := range items {
+			cur.KnownEOL[k] = it.state
+		}
+	}
+	return out
 }
 
 func prefix(p, s string) string {

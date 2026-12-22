@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -10,11 +11,15 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
+	"fmt"
+	"io/fs"
 	"math/big"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,8 +33,12 @@ func loadOrCreateCert(dataDir, extraHost string) (tls.Certificate, error) {
 	certPath, keyPath := filepath.Join(dataDir, "cert.pem"), filepath.Join(dataDir, "key.pem")
 	if c, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
 		return c, nil
-	} else if _, statErr := os.Stat(certPath); statErr == nil {
-		return tls.Certificate{}, err // a broken custom certificate must not be overwritten
+	} else {
+		for _, p := range []string{certPath, keyPath} { // the user's own files must not be overwritten
+			if _, statErr := os.Stat(p); !errors.Is(statErr, fs.ErrNotExist) {
+				return tls.Certificate{}, fmt.Errorf("cert.pem and key.pem in %s must both exist and belong together (remove both for a self-signed one): %w", dataDir, err)
+			}
+		}
 	}
 	certPEM, keyPEM, err := selfSigned(extraHost, time.Now())
 	if err != nil {
@@ -39,10 +48,14 @@ func loadOrCreateCert(dataDir, extraHost string) (tls.Certificate, error) {
 		return tls.Certificate{}, err
 	}
 	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+		_, _ = os.Remove(certPath), os.Remove(keyPath) // half a pair would stop the next start
 		return tls.Certificate{}, err
 	}
 	return tls.X509KeyPair(certPEM, keyPEM)
 }
+
+// certOrg marks the certificates of selfSigned.
+const certOrg = "PK95 Patch"
 
 // selfSigned creates a P-256 certificate valid for 10 years for the host name, localhost,
 // the local IP addresses and extraHost (the host of PK95PATCH_PUBLIC_URL).
@@ -58,7 +71,7 @@ func selfSigned(extraHost string, now time.Time) (certPEM, keyPEM []byte, err er
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: firstNonEmpty(extraHost, host, "pk95patch"), Organization: []string{"PK95 Patch"}},
+		Subject:               pkix.Name{CommonName: firstNonEmpty(extraHost, host, "pk95patch"), Organization: []string{certOrg}},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.AddDate(10, 0, 0),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
@@ -155,6 +168,7 @@ type tlsInfo struct {
 	fingerprint string // SHA-256 of the leaf certificate, AA:BB:…
 	pin         string // base64 SHA-256 of the public key (curl --pinnedpubkey)
 	trusted     bool   // the chain verifies against the system CAs
+	own         bool   // made by selfSigned
 }
 
 // certInfo describes the leaf certificate. Agents and the bootstrap commands pin it unless
@@ -178,6 +192,7 @@ func certInfo(c tls.Certificate) tlsInfo {
 	}
 	_, err := leaf.Verify(x509.VerifyOptions{Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	info.trusted = err == nil
+	info.own = bytes.Equal(leaf.RawIssuer, leaf.RawSubject) && slices.Contains(leaf.Subject.Organization, certOrg)
 	return info
 }
 

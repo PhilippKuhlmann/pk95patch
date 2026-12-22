@@ -33,7 +33,8 @@ function Pk-UpgradeFacts {
 	return [pscustomobject]@{ free = $free; ram = $ram; tpm = $tpm; secureboot = $sb; compat = $compat; reason = $reason }
 }
 
-# the feature update of the target in a Windows Update search
+# the feature update of the target in a Windows Update search. Callers wrap it in @(…): a single
+# hit arrives as one object, and in PowerShell 5.1 that has no Count.
 function Pk-FeatureOf($wu) {
 	return @($wu | Where-Object { $_.type -eq 'feature' -and $_.title -match "Windows $major" -and $_.title -match $ver })
 }
@@ -41,7 +42,7 @@ function Pk-FeatureOf($wu) {
 $f = Pk-UpgradeFacts
 $wu = Pk-WUSearch
 $offer = 'no'
-if ((Pk-FeatureOf $wu).Count -gt 0) { $offer = 'yes' }
+if (@(Pk-FeatureOf $wu).Count -gt 0) { $offer = 'yes' }
 $rc = 0
 if ($PK95_KIND -eq 'upgrade') {
 	# pin the target version (Windows Update for Business policy, also honoured by Pro)
@@ -57,7 +58,7 @@ if ($PK95_KIND -eq 'upgrade') {
 		Start-Sleep -Seconds 5
 		$wu = Pk-WUSearch
 	}
-	$fu = Pk-FeatureOf $wu
+	$fu = @(Pk-FeatureOf $wu)
 	if ($fu.Count -eq 0) {
 		Sec 'error'
 		Out-Line "Windows Update bietet $label für diesen PC (noch) nicht an – nichts installiert. Die Zielversion ist eingestellt; Windows bietet das Upgrade an, sobald es für den PC freigegeben ist."

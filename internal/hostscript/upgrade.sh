@@ -26,11 +26,19 @@ esac
 set -f # patterns in PK95_PACKAGES / PK95_EXCLUDE must not expand to file names
 list=""
 blockhold=""
+waithold=""
 while IFS='	' read -r name cur new secu origin; do
 	[ -n "$new" ] || continue
 	case $PK95_MODE in
 	security) [ "$secu" = 1 ] || continue ;;
-	packages) pk_match "$name" $PK95_PACKAGES || continue ;;
+	packages)
+		if ! pk_match "$name" $PK95_PACKAGES; then
+			# a policy run with approved versions: what is not approved may not come in as a
+			# dependency either (new packages, "-", have nothing to hold)
+			if [ -n "${PK95_PIN:-}" ] && [ "$cur" != - ]; then waithold="$waithold ${name%%:*}"; fi
+			continue
+		fi
+		;;
 	esac
 	if [ -n "$PK95_EXCLUDE" ] && pk_match "$name" $PK95_EXCLUDE; then
 		log "Ausgeschlossen: $name"
@@ -53,29 +61,50 @@ while IFS='	' read -r name cur new secu origin; do
 	list="$list $name"
 done <"$avail"
 rm -f "$avail"
-# blocked updates must not come in as dependencies either: hold them for this run (released at
-# the end, by the EXIT trap or by the next script)
-if [ "$PM" = apt ] && [ -n "$blockhold" ]; then
+# Blocked and excluded packages must not come in as dependencies either: hold them for this run
+# (released at the end, by the EXIT trap or by the next script) – before anything is simulated:
+# with holds apt may find another way, e.g. remove a package.
+if [ "$PM" = apt ] && [ -n "$list" ]; then
+	xhold=""
+	if [ -n "$PK95_EXCLUDE" ]; then
+		for ipkg in $(dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\n' 2>/dev/null | awk -F'\t' '$1 ~ /^[ih]i/ { print $2 }'); do
+			if pk_match "$ipkg" $PK95_EXCLUDE; then xhold="$xhold $ipkg"; fi
+		done
+	fi
 	# shellcheck disable=SC2046
-	pk_hold $(for b in $blockhold; do printf '%s\n' "$held" | grep -qxF "$b" || echo "$b"; done)
+	pk_hold $(for b in $blockhold $waithold $xhold; do printf '%s\n' "$held" | grep -qxF "$b" || echo "$b"; done | sort -u)
 fi
-pm_mode=$PM
-gone="" bad="" extra=""
-if [ "$PM" = apt ] && [ -n "$list" ] && { [ "$PK95_MODE" = full ] || { [ "$PK95_MODE" = all ] && pk_is_proxmox; }; }; then
-	pm_mode=full
-	# Proxmox: full-upgrade as the vendor requires – but never when it would remove
-	# Proxmox itself (wrong or missing repositories)
-	gone=$(apt-get -s -q -o Debug::NoLocking=1 dist-upgrade 2>/dev/null | awk '/^Remv / { print $2 }')
+# pk_full_check: may dist-upgrade do what apt plans now? Otherwise refuse says why not.
+# Proxmox: never when it would remove Proxmox itself (wrong or missing repositories). Mode full:
+# only the removals the user saw in the preview and allowed.
+gone="" refuse=""
+pk_full_check() {
+	refuse=""
+	if ! gone=$(apt-get -s -q -o Debug::NoLocking=1 dist-upgrade 2>/dev/null); then
+		refuse="apt kann das Upgrade nicht berechnen."
+		return 1
+	fi
+	gone=$(printf '%s\n' "$gone" | awk '/^Remv / { print $2 }')
 	bad=$(printf '%s\n' "$gone" | grep -xE 'proxmox-ve|pve-manager|qemu-server|pve-cluster|pve-container|pve-ha-manager|proxmox-backup-server|proxmox-kernel-helper|pve-kernel-helper|ceph-common' | tr '\n' ' ')
-	# mode full: only the removals the user saw in the preview and allowed
+	extra=""
 	if [ "$PK95_MODE" = full ]; then
 		for g in $gone; do
 			case " $PK95_ALLOW " in *" $g "*) ;; *) extra="$extra $g" ;; esac
 		done
 	fi
+	if [ -n "$bad" ]; then
+		refuse="das Upgrade würde Proxmox-Pakete entfernen ($bad). Paketquellen prüfen (pve-no-subscription bzw. Enterprise-Repo)."
+	elif [ -n "$extra" ]; then
+		refuse="full-upgrade würde zusätzlich entfernen:$extra – nicht freigegeben. Neu prüfen und die Vorschau ansehen."
+	fi
+	[ -z "$refuse" ]
+}
+pm_mode=$PM
+if [ "$PM" = apt ] && [ -n "$list" ] && { [ "$PK95_MODE" = full ] || { [ "$PK95_MODE" = all ] && pk_is_proxmox; }; }; then
+	pm_mode=full # Proxmox: full-upgrade as the vendor requires
 	# a policy run (PK95_FALLBACK=1) installs the rest without removals instead of giving up
-	if [ "$PK95_MODE" = full ] && [ "${PK95_FALLBACK:-}" = 1 ] && [ -n "$bad$extra" ]; then
-		log "Full-Upgrade würde entfernen:$extra $bad– nicht freigegeben. Installiere stattdessen ohne Entfernungen."
+	if ! pk_full_check && [ "$PK95_MODE" = full ] && [ "${PK95_FALLBACK:-}" = 1 ]; then
+		log "Kein Full-Upgrade: $refuse Installiere stattdessen ohne Entfernungen."
 		pm_mode=apt
 	fi
 fi
@@ -89,7 +118,7 @@ if [ "$pm_mode" = apt ] && [ -n "$list" ] && ! pk_apt_sim $list; then
 		if pk_apt_sim "$p"; then okl="$okl $p"; else skipped="$skipped $p"; fi
 	done
 	list=$okl
-	log "Zurückgestellt (brauchen full-upgrade):$skipped"
+	log "Zurückgestellt (brauchen full-upgrade oder ein gesperrtes Paket):$skipped"
 fi
 sec plan
 for p in $list; do echo "$p"; done
@@ -109,27 +138,18 @@ else
 	log "Installiere:$list"
 	case $pm_mode in
 	full)
-		if [ -n "$bad" ]; then
-			sec error
-			echo "Abgebrochen: das Upgrade würde Proxmox-Pakete entfernen ($bad). Paketquellen prüfen (pve-no-subscription bzw. Enterprise-Repo)."
-			rc=4
-		elif [ -n "$extra" ]; then
-			sec error
-			echo "Abgebrochen: full-upgrade würde zusätzlich entfernen:$extra – nicht freigegeben. Neu prüfen und die Vorschau ansehen."
-			rc=4
-		else
+		# checked again right before installing (the hook scripts took their time) and before each retry
+		if pk_full_check; then
 			if [ -n "$gone" ]; then log "Wird entfernt (ersetzt): $(printf '%s ' $gone)"; fi
-			# exclusions: hold the matching installed packages during the upgrade
-			tmphold=""
-			if [ -n "$PK95_EXCLUDE" ]; then
-				for ipkg in $(dpkg-query -W -f='${Package}\n' 2>/dev/null); do
-					if pk_match "$ipkg" $PK95_EXCLUDE && ! printf '%s\n' "$held" | grep -qx "$ipkg"; then tmphold="$tmphold $ipkg"; fi
-				done
-			fi
-			# shellcheck disable=SC2086
-			if [ -n "$tmphold" ]; then pk_hold $pk_tmphold $tmphold; fi
+			pk_recheck=pk_full_check
 			pk_apt_retry apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade
 			rc=$?
+			pk_recheck=""
+		fi
+		if [ -n "$refuse" ]; then
+			sec error
+			echo "Abgebrochen: $refuse"
+			rc=4
 		fi
 		;;
 	apt)

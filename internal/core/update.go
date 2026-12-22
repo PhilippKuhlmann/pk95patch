@@ -133,7 +133,7 @@ func (c *Core) updatePhase() (selfupdate.Status, string, bool) {
 	if !ok {
 		return s, "", false
 	}
-	if s.State == selfupdate.Running && now.Sub(time.Unix(s.Started, 0)) > selfupdate.MaxRun {
+	if s.Interrupted(now) {
 		s.State, s.Error = selfupdate.Failed, "Der Update-Helfer wurde unterbrochen (journalctl -u pk95patch-update)."
 	}
 	return s, s.State, s.State == selfupdate.Running

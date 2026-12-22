@@ -167,10 +167,12 @@ func blockScopeName(c *Core, b model.Block) string {
 		if g, err := c.Group(b.Target); err == nil {
 			return "Richtlinie " + g.Name
 		}
+		return "Gelöschte Richtlinie"
 	case model.BlockHost:
 		if h, err := c.Host(b.Target); err == nil {
 			return h.Name
 		}
+		return "Gelöschter Client"
 	}
 	return "Alle Clients"
 }

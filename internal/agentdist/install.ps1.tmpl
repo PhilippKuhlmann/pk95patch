@@ -15,11 +15,9 @@ $me = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]:
 if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Bitte die PowerShell als Administrator starten.' }
 if ($Fingerprint) {
 	# self-signed certificate: accept exactly this one (SHA-256 of the certificate)
-	$fp = $Fingerprint.ToUpper()
-	[Net.ServicePointManager]::ServerCertificateValidationCallback = {
-		param($s, $c)
-		([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($c.GetRawCertData())) -replace '-', '') -eq $fp
-	}
+	# compiled, not a script block: .NET calls it on threads without a PowerShell runspace
+	{{pin}}
+	[Net.ServicePointManager]::ServerCertificateValidationCallback = [PK95Pin]::For($Fingerprint.ToUpper())
 }
 $arch = 'amd64'
 $sha = $Sha256Amd64

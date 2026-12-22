@@ -19,7 +19,7 @@ var tones = map[string]struct{ Accent, Wash, Ink, Word, Mark string }{
 // Subject renders the mail subject with a status mark.
 func Subject(m Message) string {
 	mark := map[string]string{"ok": "✅", "warning": "⚠️", "error": "❌"}[m.Details.StatusOf(m.Severity)]
-	return "[PK95 Patch] " + mark + " " + m.Title
+	return "[PK95 Patch] " + mark + " " + m.headline()
 }
 
 func rowStatus(s string) string {
@@ -50,7 +50,7 @@ func (m Message) counts() (ok, warn, fail int) {
 func Text(m Message) string {
 	var b strings.Builder
 	d := m.Details
-	b.WriteString(m.Title + "\n")
+	b.WriteString(m.headline() + "\n")
 	if m.Body != "" {
 		b.WriteString(m.Body + "\n")
 	}

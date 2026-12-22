@@ -21,3 +21,11 @@ func TestRedirectOnly(t *testing.T) {
 		}
 	}
 }
+
+// Without an idle timeout anybody could keep connections open for ever.
+func TestRedirectTimeouts(t *testing.T) {
+	s := redirectServer(Config{HTTPRedirect: ":8080", Listen: ":8445"})
+	if s.Addr != ":8080" || s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 {
+		t.Errorf("%+v", s)
+	}
+}

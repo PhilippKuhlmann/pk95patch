@@ -17,6 +17,7 @@ const (
 	startedFile = "update/started.json" // data directory: the server runs and listens
 	helperFile  = "helper.json"         // StateDir: the helper is set up
 	statusFile  = "status.json"         // StateDir: the last update
+	unfinished  = "unfinished"          // StateDir: exists while an update runs; starts a killed helper again
 )
 
 // States of an update.
@@ -28,6 +29,13 @@ const (
 
 // MaxRun is the longest time an update takes (TimeoutStartSec of the unit).
 const MaxRun = 30 * time.Minute
+
+// The helper touches status.json every beatEvery; after beatLost without a touch it does not run
+// any more (killed, power loss).
+const (
+	beatEvery = 10 * time.Second
+	beatLost  = time.Minute
+)
 
 // requestAge: an older request is dropped, nobody waits for it any more.
 const requestAge = 10 * time.Minute
@@ -53,6 +61,20 @@ type Status struct {
 	Error    string `json:"error,omitempty"`
 	// Restored: the new version did not start, the previous one is back.
 	Restored bool `json:"restored,omitempty"`
+	// Beats: this helper touches the file while it runs (older ones do not); Seen is the last touch.
+	Beats bool      `json:"beats,omitempty"`
+	Seen  time.Time `json:"-"`
+}
+
+// Interrupted reports that the update never ended: its helper does not run any more.
+func (s Status) Interrupted(now time.Time) bool {
+	switch {
+	case s.State != Running:
+		return false
+	case s.Beats:
+		return now.Sub(s.Seen).Abs() > beatLost
+	}
+	return now.Sub(time.Unix(s.Started, 0)) > MaxRun
 }
 
 func writeJSON(path string, v any) error {
@@ -61,7 +83,18 @@ func writeJSON(path string, v any) error {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // what a helper killed by a power loss left behind must be readable
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -103,6 +136,9 @@ func HelperReady() bool {
 func LastStatus() (Status, bool) {
 	var s Status
 	err := readDir(StateDir, statusFile, &s)
+	if st, serr := os.Stat(filepath.Join(StateDir, statusFile)); serr == nil {
+		s.Seen = st.ModTime()
+	}
 	return s, err == nil && s.State != ""
 }
 

@@ -14,13 +14,16 @@ Zurück zur [README](../README.md).
 - **Updates überwachen:** Paketlisten aktualisieren, verfügbare Updates mit Version und Quelle,
   Sicherheitsupdates (apt: Security-Quellen; dnf: `updateinfo` mit RHSA/RLSA/ALSA und Schwere), Neustart nötig
   (`/var/run/reboot-required`, `needs-restarting -r`, neuerer Kernel), gesperrte Pakete (`apt-mark hold`,
-  `versionlock`), Hinweis auf parallel laufende Automatiken (unattended-upgrades, dnf-automatic).
+  `versionlock`), nicht erreichbare Paketquellen, Hinweis auf parallel laufende Automatiken (unattended-upgrades, dnf-automatic).
 - **Automatisch installieren über Update-Richtlinien:** Jeder Client gehört zu einer Richtlinie: *Nur melden*,
   *Sicherheitsupdates* oder *Alle Updates*; Wartungsfenster (Wochentage, Beginn, Dauer – auch über Mitternacht);
   Neustart *nie* oder *wenn erforderlich*; Ausschlüsse mit Mustern (`mysql-*`, `linux-image-*`); Updates
   zurückhalten, bis sie *n* Tage bekannt sind (installiert wird genau die abgewartete Version; eine seit der Prüfung
   erschienene neuere wartet auf den nächsten Lauf). Pro Fenster einmal: frische Prüfung, dann Installation, dann ggf.
-  Neustart und erneute Prüfung. Neue Clients landen in „Standard“ (*Nur melden*).
+  Neustart und erneute Prüfung. Neue Clients landen in „Standard“ (*Nur melden*). Endet eine Installation erst nach dem
+  Wartungsfenster oder in einer Sperrzeit, folgt der Neustart im nächsten Fenster. Eine Meldung kommt auch, wenn ein
+  Neustart nicht gereicht hat (z. B. startet der Client weiter mit einem älteren Kernel). Automatische Neustarts warten bis zu
+  5 Minuten, solange dpkg oder rpm arbeitet, und werden zurückgestellt, wenn Proxmox nicht vollständig antwortet.
 - **Lange Installationen:** Nach dem Zeitlimit (Updates 1 Stunde) bricht der Agent einen laufenden Paketmanager nicht ab.
   Der Auftrag läuft weiter und meldet „Dauert länger als 60 Minuten“, sein Ergebnis zählt auch danach. Meldet sich der Agent
   15 Minuten nicht mehr, gilt der Auftrag als fehlgeschlagen, spätestens nach 24 Stunden. Sperren, die nur für einen Lauf
@@ -52,7 +55,9 @@ Zurück zur [README](../README.md).
 - **Sicherheitslücken:** Abgleich der wichtigen Pakete mit [OSV.dev](https://osv.dev) (Debian Security
   Tracker, Ubuntu CVE Tracker, Rocky-/Alma-Advisories), Schwere nach CVSS v3 (sonst v4, jeweils der
   Grundwert; v4-Tabellen von FIRST, BSD-Lizenz in `internal/vuln/cvss4.go`), „behoben in“ je Distribution, eindeutig gezählt über alle Clients. Der Kernel wird über seine Sicherheitsupdates bewertet (OSV kennt über
-  tausend Einträge pro Kernelversion).
+  tausend Einträge pro Kernelversion). Antwortet OSV.dev nicht, bleiben die bekannten Lücken stehen, der Client gilt als nicht
+  vollständig abgeglichen, und PK95 Patch versucht es alle 15 Minuten erneut. „Nicht abgeglichen“ heißt: Keine Lücke zu
+  sehen beweist hier nichts. Das gilt auch für Pakete aus Hersteller-Repositories ohne Treffer.
 - **Support-Ende:** über [endoflife.date](https://endoflife.date) für Betriebssystem und Software. Pakete aus dem
   Archiv der Distribution gelten als unterstützt, solange die Distributionsversion es ist (Backports von
   Sicherheitsfixes); bei Fremdquellen (deb.sury.org, nginx.org, MySQL-/MariaDB-/Docker-/PGDG-Repositories, PPAs,
@@ -81,14 +86,16 @@ Zurück zur [README](../README.md).
   Prüfung, ob der Container läuft) – nur wenn Projektverzeichnis (samt aller übergeordneten Ordner), Compose-Dateien und
   `.env` root oder einem Mitglied der Gruppe `docker` gehören und für niemanden sonst beschreibbar sind, denn
   `docker compose` läuft als root; mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal
-  gebaute Images: „nicht prüfbar“.
+  gebaute Images: „nicht prüfbar“. Antwortet eine Registry nicht, wird sie 10 Minuten ausgelassen; je Client dauert die
+  Abfrage höchstens 2 Minuten.
 - **Update-Sperren** (*Update-Sperren*, Schloss in der Update-Liste): ein Update sperren – ein Paket oder Muster
   (`php8.4-*`), eine Version (`8.4.24` sperrt alle Builds davon, nicht 8.4.25) oder alle Versionen; für alle Clients,
   eine Richtlinie oder einen Client; optional mit Ablaufdatum. Gesperrte Updates installiert PK95 Patch weder per
   Richtlinie noch von Hand noch im Patchplan, auch nicht als Abhängigkeit (für den Lauf per `apt-mark hold`
   festgehalten). Freigeben per Klick.
 - **Sperrzeiten**: Zeiträume ohne automatische Installation und Neustarts (alle Richtlinien oder eine). Prüfungen
-  laufen weiter; das nächste Wartungsfenster wird hinter die Sperrzeit gelegt.
+  laufen weiter; das nächste Wartungsfenster wird hinter die Sperrzeit gelegt. Wartende Aufträge der betroffenen Richtlinien
+  werden beim Eintragen zurückgezogen; laufende enden normal, starten den Client aber nicht mehr neu.
 - **Eigene Skripte vor/nach Updates**: Skripte auf dem Client unter `/etc/pk95patch/hooks/pre-upgrade.d/`,
   `post-upgrade.d/`, `pre-reboot.d/` (Windows: `C:\ProgramData\PK95Patch\hooks\…\*.ps1|.cmd|.bat`) laufen bei jeder
   Installation bzw. jedem Neustart – nach Namen, je höchstens 10 Minuten, nur wenn root gehört und nicht für andere
@@ -146,6 +153,8 @@ Zurück zur [README](../README.md).
   Quorum, Ceph nicht gesund, 2 Knoten ohne
   QDevice mit HA, zu wenige Knoten online). Bei jedem Problem hält der Plan an: fortsetzen, Schritt überspringen
   oder abbrechen. Knoten ohne Agent dienen nur als Ziel. Während ein Plan läuft, lässt die Richtlinie die Knoten in Ruhe.
+  Unmittelbar vor jedem Neustart prüft der Plan Knoten, Quorum und Ceph noch einmal. Nach fünf zurückgestellten Neustarts
+  eines Knotens hält er an. Abbrechen zieht einen wartenden Auftrag zurück.
 - **Benachrichtigungen** (eigener Menüpunkt unter Einrichtung, Reiter *Kanäle*, *Was melden*, *Berichte*) per E-Mail,
   Telegram, ntfy, Gotify oder Webhook (Code aus PK95 Monitoring): Auslöser einzeln wählbar (fehlgeschlagene Installation, Client nicht erreichbar, Agent offline/wieder da, Neustart
   fehlgeschlagen oder zurückgestellt, neue kritische behebbare Lücke, Support-Ende, geänderter SSH-Host-Schlüssel,
@@ -154,6 +163,10 @@ Zurück zur [README](../README.md).
   dem Bot schickt (`/pk95 <code>`, bei Gruppen in die Gruppe) – nur Chats mit diesem Code werden angeboten. Gespeicherte
   Passwörter und Tokens bleiben nur für dasselbe Ziel erhalten: Wer SMTP-Server, -Benutzer, Webhook-Adresse oder -Art
   ändert, gibt sie neu ein. Gotify bekommt das Token im Header `X-Gotify-Key`.
+  Meldungen nennen den Client im Titel; der JSON-Webhook hat dafür das Feld `client`. Weiterleitungen folgt der Webhook nicht:
+  die endgültige Adresse eintragen. Nicht zustellbare Meldungen versucht PK95 Patch 24 Stunden lang erneut, je Kanal; Berichte
+  werden am selben Tag bzw. im selben Monat nachgeholt. Nach einem Serverstart haben Agents 10 Minuten Zeit, sich zu
+  melden, bevor „ohne Kontakt“ gemeldet wird.
 - **Patch-Bericht als PDF** pro Monat: Installationen, aktualisierte Pakete je Client (vorher/nachher), Neustarts,
   Dienst-Neustarts, offene Punkte und der aktuelle Stand – zum Herunterladen (*Aufträge*) und auf Wunsch am 1. des
   Monats automatisch per Mail/Telegram.
@@ -174,6 +187,12 @@ Zurück zur [README](../README.md).
   zählen Klicks, Tasten und Scrollen, nicht das Selbst-Aktualisieren der Seiten. Zwei Minuten vorher fragt die Oberfläche
   nach („Angemeldet bleiben“). Eine abgelaufene Anmeldung kommt auch nicht zurück, wenn der Browser später wieder
   geöffnet wird.
+- **Protokoll der Anmeldung**: Fehlgeschlagene Anmeldungen und Passwortänderungen stehen mit Adresse in den Ereignissen
+  (Fehlversuche je Adresse höchstens einmal pro Stunde, alle im Protokoll des Servers). Pro Stunde können sich 300 Clients
+  je Adresse neu anmelden, insgesamt 1000.
+- **Sammelaktionen** treffen nur Clients, die der aktuelle Filter zeigt; der Dialog nennt sie beim Namen. Beim
+  Sammelneustart überspringt PK95 Patch Proxmox-Knoten, die gerade nicht neu starten dürfen, und nennt den Grund. Eine
+  fehlgeschlagene Prüfung zählt unter „Fehler“, auch wenn Sicherheitsupdates offen sind.
 - **Paketsuche** über alle Clients (z. B. `xz-utils`, `log4j`), **Aufträge** mit Protokoll und geänderten Paketen,
   **Ereignisse**.
 - **Öffentliche Demo** (`PK95_DEMO=1`): erfundene Clients mit gefülltem Verlauf, nur zum Ansehen. Die Zugangsdaten stehen auf

@@ -6,11 +6,11 @@
 # Needs BuildKit (cache mounts, COPY heredoc), like PK95 Monitoring. The Go stages run on the
 # build platform and cross-compile (CGO_ENABLED=0).
 
-ARG GO_VERSION=1.26
+ARG GO_VERSION=1.27
 ARG ALPINE_VERSION=3.22
 # The images are pinned by digest: a changed tag must not slip into a release unnoticed. Update
-# both digests together with the versions (docker buildx imagetools inspect golang:1.26-alpine).
-ARG GO_DIGEST=sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd
+# both digests together with the versions (docker buildx imagetools inspect golang:1.27-alpine).
+ARG GO_DIGEST=sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
 ARG ALPINE_DIGEST=sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine@${GO_DIGEST} AS base

@@ -37,6 +37,9 @@ func newServer(t *testing.T) (*Server, *core.Core) {
 	return New(c, agentdist.NewCatalog(t.TempDir(), "test"), web, Options{}), c
 }
 
+// page is the header the web UI sends with every request (CSRF guard).
+var page = map[string]string{"X-PK95": "1"}
+
 func do(t *testing.T, s *Server, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -68,11 +71,17 @@ func TestRoutesNeedAuth(t *testing.T) {
 func TestSetupLoginCSRF(t *testing.T) {
 	s, c := newServer(t)
 	_ = os.WriteFile(SetupCodePath(c.Opt.DataDir), []byte("ABCD-EFGH\n"), 0o600)
-	w := do(t, s, "POST", "/api/setup", `{"code":"wrong","username":"admin","password":"0123456789ab"}`, nil)
+	// the public routes that change something need the header too
+	for _, p := range []string{"/api/setup", "/api/login", "/api/login/passkey/begin", "/api/login/passkey", "/api/logout"} {
+		if w := do(t, s, "POST", p, `{}`, nil); w.Code != http.StatusForbidden || w.Header().Get("Set-Cookie") != "" {
+			t.Errorf("%s without the header: %d", p, w.Code)
+		}
+	}
+	w := do(t, s, "POST", "/api/setup", `{"code":"wrong","username":"admin","password":"0123456789ab"}`, page)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("wrong code: %d %s", w.Code, w.Body)
 	}
-	w = do(t, s, "POST", "/api/setup", `{"code":"abcd-efgh","username":"admin","password":"0123456789ab"}`, nil)
+	w = do(t, s, "POST", "/api/setup", `{"code":"abcd-efgh","username":"admin","password":"0123456789ab"}`, page)
 	if w.Code != http.StatusOK {
 		t.Fatalf("setup: %d %s", w.Code, w.Body)
 	}
@@ -91,10 +100,10 @@ func TestSetupLoginCSRF(t *testing.T) {
 		t.Errorf("group: %d %s", w.Code, w.Body)
 	}
 	// a second setup is refused
-	if w := do(t, s, "POST", "/api/setup", `{"code":"abcd-efgh","username":"x","password":"0123456789ab"}`, nil); w.Code != http.StatusConflict {
+	if w := do(t, s, "POST", "/api/setup", `{"code":"abcd-efgh","username":"x","password":"0123456789ab"}`, page); w.Code != http.StatusConflict {
 		t.Errorf("second setup: %d", w.Code)
 	}
-	if w := do(t, s, "POST", "/api/login", `{"username":"admin","password":"wrong-password"}`, nil); w.Code != http.StatusUnauthorized {
+	if w := do(t, s, "POST", "/api/login", `{"username":"admin","password":"wrong-password"}`, page); w.Code != http.StatusUnauthorized {
 		t.Errorf("wrong password: %d", w.Code)
 	}
 }
@@ -157,7 +166,7 @@ func TestLoginBurst(t *testing.T) {
 	hash, _ := hashPassword("0123456789ab")
 	_, _ = c.St.CreateUser("admin", hash)
 	for range 2 * maxFails {
-		if w := do(t, s, "POST", "/api/login", `{"username":"admin","password":"0123456789ab"}`, nil); w.Code != http.StatusOK {
+		if w := do(t, s, "POST", "/api/login", `{"username":"admin","password":"0123456789ab"}`, page); w.Code != http.StatusOK {
 			t.Fatalf("login: %d", w.Code)
 		}
 	}
@@ -166,7 +175,7 @@ func TestLoginBurst(t *testing.T) {
 	codes := map[int]int{}
 	for range 100 {
 		wg.Go(func() {
-			w := do(t, s, "POST", "/api/login", `{"username":"Admin","password":"wrong"}`, nil)
+			w := do(t, s, "POST", "/api/login", `{"username":"Admin","password":"wrong"}`, page)
 			mu.Lock()
 			codes[w.Code]++
 			mu.Unlock()

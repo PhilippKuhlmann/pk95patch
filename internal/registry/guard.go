@@ -32,7 +32,8 @@ func New(internal []string) *Client {
 	}
 	dial := func(control func(context.Context, string, string, syscall.RawConn) error) *http.Transport {
 		return &http.Transport{DialContext: (&net.Dialer{Timeout: 10 * time.Second, ControlContext: control}).DialContext,
-			TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 10, ForceAttemptHTTP2: true}
+			TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 10, ForceAttemptHTTP2: true,
+			MaxResponseHeaderBytes: 64 << 10}
 	}
 	proxied := dial(nil)
 	proxied.Proxy = http.ProxyFromEnvironment
@@ -77,6 +78,11 @@ func (g *guard) RoundTrip(r *http.Request) (*http.Response, error) {
 func (g *guard) checkName(ctx context.Context, host string) error {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return nil // checked above
+	}
+	// "10.1" or "0x7f.1" is no name, but many programs read it as an IPv4 address
+	h := strings.TrimSuffix(host, ".")
+	if tld := h[strings.LastIndex(h, ".")+1:]; tld == "" || !(tld[0] >= 'a' && tld[0] <= 'z' || tld[0] >= 'A' && tld[0] <= 'Z') {
+		return ErrInternal
 	}
 	lookup := g.lookup
 	if lookup == nil {

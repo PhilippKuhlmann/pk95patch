@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 // The Windows scripts must run on Windows PowerShell 5.1: no syntax that only PowerShell 7 knows.
 func TestWindowsScriptsPS51(t *testing.T) {
 	ps7 := regexp.MustCompile(`\?\?|\?\.|\s&&\s|\s\|\|\s|ForEach-Object\s+-Parallel|\$\w+\s*\?\s*\S+\s*:`)
+	single := regexp.MustCompile(`(^|[^@])\(Pk-[^()]*\)(\.Count|\.Length|\[)`)
+	native := regexp.MustCompile(`& \$?\w[^|]*2>`)
+	assigned := regexp.MustCompile(`(?m)(\$\w+) = Pk-`)
 	files, _ := filepath.Glob("win/*.ps1")
 	for _, f := range files {
 		b, _ := os.ReadFile(f)
@@ -26,6 +30,19 @@ func TestWindowsScriptsPS51(t *testing.T) {
 			}
 			if ps7.MatchString(l) {
 				t.Errorf("%s:%d: PowerShell-7-only syntax: %s", f, i+1, strings.TrimSpace(l))
+			}
+			// a function's single result arrives as one object, which has no Count and no [0] there
+			if single.MatchString(l) {
+				t.Errorf("%s:%d: result of a function counted or indexed without @(…): %s", f, i+1, strings.TrimSpace(l))
+			}
+			// under 'Stop' the first line a program writes to a redirected stderr ends the script
+			if native.MatchString(l) && !strings.Contains(l, "$ErrorActionPreference = 'Continue'; &") {
+				t.Errorf("%s:%d: redirected stderr under ErrorActionPreference 'Stop': %s", f, i+1, strings.TrimSpace(l))
+			}
+		}
+		for _, m := range assigned.FindAllStringSubmatch(string(b), -1) {
+			if use := regexp.MustCompile(regexp.QuoteMeta(m[1]) + `(\.Count|\.Length|\[)`); use.Match(b) {
+				t.Errorf("%s: %s holds the result of a function without @(…) and is counted or indexed", f, m[1])
 			}
 		}
 	}
@@ -74,10 +91,21 @@ func winFixtures(t *testing.T) string {
 	return dir
 }
 
+// winText reads a file a script wrote: PowerShell 5.1 begins UTF-8 files with a BOM.
+func winText(path string) string {
+	b, _ := os.ReadFile(path)
+	return strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(string(b), "\ufeff", ""), "\r", ""))
+}
+
 func runWin(t *testing.T, dir, kind string, p model.JobParams, env ...string) (Inventory, string) {
 	t.Helper()
-	if _, err := exec.LookPath("pwsh"); err != nil {
-		t.Skip("pwsh not installed")
+	// on Windows the PowerShell the agent uses (5.1), elsewhere PowerShell 7
+	ps := "pwsh"
+	if runtime.GOOS == "windows" {
+		ps = "powershell.exe"
+	}
+	if _, err := exec.LookPath(ps); err != nil {
+		t.Skip(ps + " not installed")
 	}
 	s, err := BuildFor("windows", kind, p)
 	if err != nil {
@@ -85,7 +113,7 @@ func runWin(t *testing.T, dir, kind string, p model.JobParams, env ...string) (I
 	}
 	f := filepath.Join(t.TempDir(), "job.ps1")
 	_ = os.WriteFile(f, append([]byte{0xEF, 0xBB, 0xBF}, s...), 0o644)
-	cmd := exec.Command("pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", f)
+	cmd := exec.Command(ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", f)
 	cmd.Env = append(append(os.Environ(), "PK95_TEST_WIN="+dir), env...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -148,8 +176,8 @@ func TestWindowsUpgrade(t *testing.T) {
 func TestWindowsReboot(t *testing.T) {
 	dir := winFixtures(t)
 	inv, _ := runWin(t, dir, model.JobReboot, model.JobParams{Countdown: 900})
-	b, _ := os.ReadFile(filepath.Join(dir, "shutdown.log"))
-	if !inv.Scheduled || !strings.Contains(string(b), "/r /t 900") || !strings.Contains(string(b), "15 Minute") {
+	b := winText(filepath.Join(dir, "shutdown.log"))
+	if !inv.Scheduled || !strings.Contains(b, "/r /t 900") || !strings.Contains(b, "15 Minute") {
 		t.Errorf("reboot: scheduled %v log %q", inv.Scheduled, b)
 	}
 	if _, err := BuildFor("windows", model.JobRestart, model.JobParams{Units: []string{"x.service"}}); err == nil {
@@ -179,8 +207,8 @@ func TestWindowsHooks(t *testing.T) {
 		mk("post-upgrade", "50-unsafe.ps1", `Add-Content -LiteralPath '`+hl+`' 'unsafe'`)
 		mk("post-upgrade", "notes.txt", "x")
 		inv, log := runWin(t, dir, model.JobUpgrade, model.JobParams{Mode: model.ModeSecurity}, "PK95_TEST_HOOKS="+hooks)
-		got, _ := os.ReadFile(hl)
-		lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(got), "\r", "")), "\n")
+		got := winText(hl)
+		lines := strings.Split(got, "\n")
 		state := map[string]string{}
 		for _, h := range inv.Hooks {
 			state[h.Phase+"/"+h.Name] = h.State
@@ -217,9 +245,8 @@ func TestWindowsRelease(t *testing.T) {
 		t.Error("the check changed the target version")
 	}
 	inv, log = runWin(t, dir, model.JobRelease, p)
-	tl, _ := os.ReadFile(filepath.Join(dir, "target.log"))
-	il, _ := os.ReadFile(filepath.Join(dir, "installed.log"))
-	if inv.Status != 0 || inv.Error != "" || strings.TrimSpace(string(tl)) != "Windows 11 25H2" || strings.TrimSpace(string(il)) != "KB5044284" || inv.Reboot != "yes" {
+	tl, il := winText(filepath.Join(dir, "target.log")), winText(filepath.Join(dir, "installed.log"))
+	if inv.Status != 0 || inv.Error != "" || tl != "Windows 11 25H2" || il != "KB5044284" || inv.Reboot != "yes" {
 		t.Errorf("upgrade: status %d error %q target %q installed %q reboot %q\n%s", inv.Status, inv.Error, tl, il, inv.Reboot, log)
 	}
 	// not offered: nothing installed

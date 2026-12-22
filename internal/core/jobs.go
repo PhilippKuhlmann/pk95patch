@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -28,6 +29,10 @@ const (
 	// rebootWindow: a reboot that could not start within this time is dropped (never later
 	// in the day by surprise).
 	rebootWindow = 15 * time.Minute
+	// bootSlack: tolerance (seconds) when an uptime is compared with the time of a restart.
+	bootSlack = 120
+	// rebootRefused: how the message of reboot.sh starts when its guard saw guests or tasks.
+	rebootRefused = "Neustart zurückgestellt"
 	// queuedLimit: a job without deadline is dropped when it waited that long.
 	queuedLimit = 24 * time.Hour
 )
@@ -40,9 +45,11 @@ func (c *Core) Enqueue(hostID, kind string, p model.JobParams, trigger string) (
 	return c.EnqueueUntil(hostID, kind, p, trigger, 0)
 }
 
-// EnqueueUntil creates a job that must start before deadline (unix, 0 = default). A queued job
-// of the same kind (except upgrades) is returned instead of a second one. SSH and demo jobs
-// start right away, agent jobs when the agent polls.
+// EnqueueUntil creates a job that must start before deadline (unix, 0 = default). A queued scan
+// or reboot is returned instead of a second one, other kinds (except upgrades and restarts of
+// services) only when the newest queued one asks for exactly the same. Policy jobs are refused
+// outside their window and in a freeze (scans go on). SSH and demo jobs start right away, agent
+// jobs when the agent polls.
 func (c *Core) EnqueueUntil(hostID, kind string, p model.JobParams, trigger string, deadline int64) (model.Job, error) {
 	h, err := c.Host(hostID)
 	if err != nil {
@@ -59,10 +66,17 @@ func (c *Core) EnqueueUntil(hostID, kind string, p model.JobParams, trigger stri
 	}
 	if kind == model.JobReboot && p.Countdown == 0 {
 		if inv := c.State(hostID).Inv; inv.OS.ID == "windows" {
-			p.Countdown = windowsCountdown(inv.OS.Variant, strings.HasPrefix(trigger, "Richtlinie"))
+			p.Countdown = windowsCountdown(inv.OS.Variant, policyTrigger(trigger))
 		}
 	}
 	p.Since = c.pkgSince(hostID, kind)
+	c.jobMu.Lock()
+	defer c.jobMu.Unlock()
+	if policyTrigger(trigger) && kind != model.JobScan {
+		if deadline, err = c.policyDeadline(c.policyOf(h), deadline); err != nil {
+			return model.Job{}, err
+		}
+	}
 	if deadline == 0 && kind == model.JobReboot {
 		deadline = c.now().Add(rebootWindow).Unix()
 	}
@@ -70,11 +84,15 @@ func (c *Core) EnqueueUntil(hostID, kind string, p model.JobParams, trigger stri
 	if err != nil {
 		return model.Job{}, err
 	}
-	for _, j := range pending {
-		if j.Kind == kind && kind != model.JobUpgrade && kind != model.JobRestart {
+	for _, j := range pending { // newest first
+		if j.Kind != kind || kind == model.JobUpgrade || kind == model.JobRestart || !c.claimable(j) {
+			continue
+		}
+		if kind == model.JobScan || kind == model.JobReboot || sameParams(j.Params, p) {
 			c.dispatch(h)
 			return j, nil
 		}
+		break // hold, unhold, hold: only the newest one tells how it ends
 	}
 	j, err := c.St.AddJob(model.Job{HostID: hostID, HostName: h.Name, Kind: kind, Params: p, Trigger: clipStr(trigger, 120),
 		Created: c.now().Unix(), Deadline: deadline})
@@ -83,6 +101,14 @@ func (c *Core) EnqueueUntil(hostID, kind string, p model.JobParams, trigger stri
 	}
 	c.dispatch(h)
 	return j, nil
+}
+
+// sameParams: the same order (Since only says where the package log goes on).
+func sameParams(a, b model.JobParams) bool {
+	a.Since, b.Since = 0, 0
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return string(x) == string(y)
 }
 
 // dispatch hands queued jobs to their runner: wakes the agent or starts the server-side runner.
@@ -406,6 +432,15 @@ func (c *Core) reclaim(hostID string) {
 	for _, j := range running {
 		age := now - j.Started
 		switch {
+		case age <= 60 && j.Kind == model.JobReboot:
+			// it may have run: a small VM is back within seconds. Never restart twice on a guess –
+			// the scan tells whether a restart is still needed (a policy then tries again).
+			j.State, j.Exit, j.Ended = model.JobFailed, -1, now
+			j.Summary = "Neustart ohne Rückmeldung – die nächste Prüfung zeigt, ob er stattgefunden hat"
+			if c.St.FinishJob(j) == nil {
+				c.updateState(hostID, func(s *HostState) { s.ScanAt, s.RebootTried = now, 0 })
+				c.Alert("reboot_failed", "warning", j.HostName, "Neustart ohne Rückmeldung", "Auslöser: "+j.Trigger)
+			}
 		case age <= 60:
 			// handed out moments ago and never arrived: run it again
 			if err := c.St.RequeueJob(j.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -415,7 +450,9 @@ func (c *Core) reclaim(hostID string) {
 			// the agent restarted with the machine before it could answer
 			j.State, j.Summary, j.Ended = model.JobOK, "Neustart ausgeführt – Agent hat sich danach zurückgemeldet", now
 			if c.St.FinishJob(j) == nil {
-				c.updateState(hostID, func(s *HostState) { s.ScanAt = now })
+				c.updateState(hostID, func(s *HostState) {
+					s.ScanAt, s.RebootJob, s.RebootAt, s.RebootCheck = now, j.ID, j.Started, true
+				})
 				c.Alert("reboot_ok", "info", j.HostName, "Neustart ausgeführt", "Auslöser: "+j.Trigger)
 			}
 		default:
@@ -607,19 +644,16 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 					c.Alert("upgrade_failed", "warning", h.Name, "Nachher-Skript fehlgeschlagen", summary)
 				}
 				if j.Params.Reboot && inv.RebootRequired() {
-					g, _ := c.Group(h.GroupID)
-					policy := strings.HasPrefix(j.Trigger, "Richtlinie")
-					if hold := c.RebootHold(h, g, !policy); hold != "" {
-						// a policy run tries again later in its window (pendingReboot)
-						c.Alert("reboot_failed", "warning", h.Name, "Neustart zurückgestellt", hold)
-						return
-					}
+					g, policy := c.policyOf(h), policyTrigger(j.Trigger)
 					// a policy reboot stays inside the window of its upgrade
-					until := j.Deadline
-					if until <= c.now().Unix() {
-						until = 0
+					hold, err := c.queueReboot(h, g, j.Trigger, j.Deadline, !policy)
+					if errors.Is(err, ErrWindowOver) || errors.Is(err, ErrFrozen) {
+						hold = err.Error()
 					}
-					if _, err := c.EnqueueUntil(j.HostID, model.JobReboot, model.JobParams{Guard: true}, j.Trigger, until); err != nil {
+					if hold != "" {
+						// a policy run tries again later in its window or in the next one (pendingReboot)
+						c.Alert("reboot_failed", "warning", h.Name, "Neustart zurückgestellt", hold)
+					} else if err != nil {
 						log.Printf("reboot after upgrade %s: %v", h.Name, err)
 					} else if policy {
 						if start, in := WindowAt(g, c.now()); in {
@@ -630,13 +664,24 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 			})
 		}
 	case model.JobReboot:
-		if strings.HasPrefix(inv.Error, "Neustart zurückgestellt") {
+		if strings.HasPrefix(inv.Error, rebootRefused) {
 			// the guard on the host refused: not an error of the host; look again first
 			j.State, j.Summary = model.JobCanceled, inv.Error
 			msg := inv.Error
 			after = append(after, func() {
-				c.updateState(j.HostID, func(s *HostState) { s.ScanAt, s.RebootTried = c.now().Unix(), 0 })
-				c.Alert("reboot_failed", "warning", h.Name, "Neustart zurückgestellt", msg)
+				// a policy tries again within its window: one notification per window is enough
+				again := false
+				start, in := WindowAt(c.policyOf(h), c.now())
+				c.updateState(j.HostID, func(s *HostState) {
+					s.ScanAt, s.RebootTried = c.now().Unix(), 0
+					if in && policyTrigger(j.Trigger) {
+						again = s.RebootHeld == start.Unix()
+						s.RebootHeld = start.Unix()
+					}
+				})
+				if !again && !c.planHost(j.HostID) { // a patch plan looks again itself and reports when it gives up
+					c.Alert("reboot_failed", "warning", h.Name, "Neustart zurückgestellt", msg)
+				}
 			})
 			break
 		}
@@ -647,7 +692,7 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 				// (Windows: after the countdown the signed-in users got)
 				wait := time.Minute + time.Duration(j.Params.Countdown)*time.Second
 				c.updateState(j.HostID, func(s *HostState) {
-					s.ScanAt, s.RebootJob, s.RebootAt = c.now().Add(wait).Unix(), j.ID, c.now().Unix()
+					s.ScanAt, s.RebootJob, s.RebootAt, s.RebootCheck = c.now().Add(wait).Unix(), j.ID, c.now().Unix(), true
 				})
 				c.Alert("reboot_ok", "info", h.Name, "Neustart ausgelöst", "Auslöser: "+j.Trigger)
 			})
@@ -857,6 +902,7 @@ func (c *Core) saveInventory(hostID string, jobID int64, inv hostscript.Inventor
 		}
 	}
 	inv.Installed = nil
+	stuck := false
 	c.updateState(hostID, func(s *HostState) {
 		if !inv.UpgradableKnown {
 			// the updates could not be worked out after an installation: what was open stays open,
@@ -899,7 +945,22 @@ func (c *Core) saveInventory(hostID string, jobID int64, inv hostscript.Inventor
 			s.LastUpgrade = now
 		}
 		s.Software = software
+		// did the last restart clear the need? Only the first report after it can tell (an upgrade
+		// may bring a new need), and only one from a machine that has restarted since.
+		if !inv.RebootRequired() {
+			s.RebootStuck = 0
+		}
+		if s.RebootCheck && (upgrade || inv.Uptime > 0 && inv.Uptime <= now-s.RebootAt+bootSlack) {
+			s.RebootCheck = false
+			if !upgrade && inv.RebootRequired() && s.RebootStuck == 0 {
+				s.RebootStuck, stuck = now, true
+			}
+		}
 	})
+	if h, err := c.Host(hostID); err == nil && stuck {
+		c.Alert("reboot_failed", "warning", h.Name, "Neustart hat nicht gereicht",
+			"Der Client hat neu gestartet und meldet weiter, dass ein Neustart nötig ist – z. B. weil er mit einem älteren Kernel startet (Boot-Einstellungen prüfen). Erlaubt die Richtlinie Neustarts, startet sie ihn sonst in jedem Wartungsfenster neu.")
+	}
 	c.queueRisk(hostID)
 }
 
@@ -959,7 +1020,7 @@ func diffInstalled(before, after []hostscript.Package) []model.PkgChange {
 
 // CancelJob cancels a queued job.
 func (c *Core) CancelJob(id int64) error {
-	return c.St.CancelJob(id)
+	return c.St.CancelJob(id, "Abgebrochen")
 }
 
 // restartedSummary: "3 Dienste neu gestartet" ("" for none).
@@ -976,9 +1037,9 @@ func restartedSummary(list []hostscript.Restarted) string {
 	return plural(n, "Dienst", "Dienste") + " neu gestartet"
 }
 
-// skippedSummary: "3 Updates zurückgestellt (brauchen full-upgrade)".
+// skippedSummary: "3 Updates zurückgestellt (brauchen full-upgrade oder ein gesperrtes Paket)".
 func skippedSummary(list []string) string {
-	return plural(len(list), "Update", "Updates") + " zurückgestellt (brauchen full-upgrade)"
+	return plural(len(list), "Update", "Updates") + " zurückgestellt (brauchen full-upgrade oder ein gesperrtes Paket)"
 }
 
 var fetchFailRe = regexp.MustCompile(`(?m)^E: Failed to fetch (?:https?|ftp)://([^/\s]+)`)

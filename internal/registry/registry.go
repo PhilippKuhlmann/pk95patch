@@ -22,7 +22,20 @@ import (
 var (
 	ErrPinned = errors.New("per Digest festgelegt")
 	ErrAuth   = errors.New("Registry verlangt eine Anmeldung")
+	// ErrUnreachable: no answer at all; asking for the next image would only wait again.
+	ErrUnreachable = errors.New("Registry nicht erreichbar")
 )
+
+// digestRe: the header comes from a server a client may have named; only a digest is kept.
+var digestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// noAnswer marks the error of a request that got no answer (a refused address keeps its own text).
+func noAnswer(err error) error {
+	if errors.Is(err, ErrInternal) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrUnreachable, err)
+}
 
 // Ref is a parsed image reference.
 type Ref struct {
@@ -149,11 +162,14 @@ func (c *Client) fetch(ctx context.Context, method, u, token string) (string, *h
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", nil, err
+		return "", nil, noAnswer(err)
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	resp.Body.Close()
 	d := resp.Header.Get("Docker-Content-Digest")
+	if !digestRe.MatchString(d) {
+		d = ""
+	}
 	if d == "" && method == http.MethodGet && resp.StatusCode == http.StatusOK {
 		sum := sha256.Sum256(body)
 		d = "sha256:" + hex.EncodeToString(sum[:])
@@ -189,7 +205,7 @@ func (c *Client) token(ctx context.Context, challenge string) (string, error) {
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", noAnswer(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

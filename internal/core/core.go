@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"pk95patch/internal/hostscript"
@@ -98,6 +99,10 @@ type HostState struct {
 	// the host counts as restarting).
 	RebootJob int64 `json:"reboot_job,omitempty"`
 	RebootAt  int64 `json:"reboot_at,omitempty"`
+	// RebootCheck: a restart was triggered and no scan has looked at its effect yet; RebootStuck:
+	// when we reported that a restart did not clear the need (0 = it is not so).
+	RebootCheck bool  `json:"reboot_check,omitempty"`
+	RebootStuck int64 `json:"reboot_stuck,omitempty"`
 	// InvJob: the job whose report is the inventory (patch plans wait for it).
 	InvJob int64 `json:"inv_job,omitempty"`
 	// PVEJob / PVEMoved: the last Proxmox operation (patch plan) and its migration results.
@@ -144,19 +149,24 @@ type Core struct {
 	localBusy       map[string]bool     // hosts with a server-side runner (SSH, demo)
 	riskQ           chan string
 	riskWant        map[string]bool
-	hostMu          sync.Mutex            // serializes read-modify-write of host and state objects
-	planMu          sync.Mutex            // serializes the patch plans (advancePlans)
-	updMu           sync.Mutex            // serializes changes of the update state (update.go)
-	freezes         []model.Freeze        // cache of the freeze periods (nil = load)
-	rings           map[string]*ringState // rollout rings: what an earlier policy proved (per policy id)
+	// Lock order: planMu → rebootMu → jobMu → hostMu → mu (take only locks further right).
+	planMu    sync.Mutex            // serializes the patch plans (advancePlans)
+	rebootMu  sync.Mutex            // RebootHold and queuing the restart are one step (queueReboot)
+	jobMu     sync.Mutex            // checks for a new job and adding it are one step (EnqueueUntil, SaveFreeze)
+	hostMu    sync.Mutex            // serializes read-modify-write of host and state objects
+	updMu     sync.Mutex            // serializes changes of the update state (update.go)
+	freezes   []model.Freeze        // cache of the freeze periods (nil = load)
+	freezeGen int                   // counts the changes of the freeze periods
+	rings     map[string]*ringState // rollout rings: what an earlier policy proved (per policy id)
 
-	now func() time.Time
+	clock atomic.Pointer[func() time.Time] // see now; replaced while jobs run (demo, tests)
 }
 
 // New opens the core.
 func New(st *store.Store, opt Options) (*Core, error) {
 	c := &Core{St: st, Opt: opt, waiters: map[string]chan struct{}{}, polls: map[string]chan struct{}{}, risks: map[string]Risk{}, seen: map[string]int64{}, refused: map[string]int64{},
-		localBusy: map[string]bool{}, riskQ: make(chan string, 1024), riskWant: map[string]bool{}, now: time.Now}
+		localBusy: map[string]bool{}, riskQ: make(chan string, 1024), riskWant: map[string]bool{}}
+	c.SetNow(time.Now)
 	hc := &http.Client{Timeout: 60 * time.Second}
 	c.OSV = &vuln.OSVClient{HTTP: hc}
 	c.EOL = &vuln.EOLClient{HTTP: hc}
@@ -202,7 +212,9 @@ func New(st *store.Store, opt Options) (*Core, error) {
 }
 
 // SetNow replaces the clock (tests).
-func (c *Core) SetNow(f func() time.Time) { c.now = f }
+func (c *Core) SetNow(f func() time.Time) { c.clock.Store(&f) }
+
+func (c *Core) now() time.Time { return (*c.clock.Load())() }
 
 func newKey() string {
 	b := make([]byte, 18)
@@ -339,6 +351,15 @@ func (c *Core) Group(id string) (model.Group, error) {
 	var g model.Group
 	err := c.St.Get(kindGroup, id, &g)
 	return g, err
+}
+
+// policyOf is the policy that applies to a host (the default one when its own is gone).
+func (c *Core) policyOf(h model.Host) model.Group {
+	g, err := c.Group(h.GroupID)
+	if err != nil {
+		g, _ = c.Group(DefaultGroupID)
+	}
+	return g
 }
 
 var hhmm = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)

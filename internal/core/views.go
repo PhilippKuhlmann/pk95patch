@@ -109,8 +109,10 @@ type HostRow struct {
 	EOLItems    []string   `json:"eol_items,omitempty"`  // without support
 	SoonItems   []string   `json:"soon_items,omitempty"` // support ends within 180 days
 	// Assessed: the vulnerability lookup ran for this host (counts of 0 then mean "none known").
-	Assessed bool                `json:"assessed"`
-	PVE      *hostscript.PVEInfo `json:"pve,omitempty"`
+	Assessed bool `json:"assessed"`
+	// Incomplete: the lookup is still missing something (not run yet, or OSV did not answer).
+	Incomplete bool                `json:"incomplete,omitempty"`
+	PVE        *hostscript.PVEInfo `json:"pve,omitempty"`
 	// RepoIssues: known repository problems from the last scan.
 	RepoIssues   []string `json:"repo_issues,omitempty"`
 	Container    string   `json:"container,omitempty"` // lxc, docker … (no kernel of its own)
@@ -141,6 +143,12 @@ func (r *HostRow) addEOL(state, item string) {
 	} else {
 		r.SoonItems = append(r.SoonItems, item)
 	}
+}
+
+// failing: the client does not answer or its last check failed. Open security updates decide the
+// state first, so the state alone does not tell.
+func (r HostRow) failing() bool {
+	return r.State == StateOffline || r.State == StateError || r.LastError != ""
 }
 
 // row builds the list entry of a host.
@@ -208,7 +216,9 @@ func (c *Core) row(h model.Host, groups map[string]model.Group, jobs map[string]
 			r.addEOL(sw.EOL.State, sw.Name+" "+sw.Cycle)
 		}
 	}
-	r.Assessed = rk.Updated > 0 && rk.Online && rk.Ecosystem != ""
+	// findings that are there count, but an incomplete lookup without any proves nothing
+	r.Assessed = rk.Updated > 0 && rk.Online && rk.Ecosystem != "" && (!rk.Partial || r.Vulns != VulnCounts{})
+	r.Incomplete = st.Scanned > 0 && (rk.Updated == 0 || rk.Partial)
 	r.PVE, r.RepoIssues, r.Container, r.VM = st.Inv.PVE, st.Inv.RepoIssues, st.Inv.Container, st.Inv.VM
 	if len(rk.Software) == 0 {
 		for _, f := range st.Software {
@@ -426,7 +436,7 @@ type Totals struct {
 	Vulns      VulnCounts `json:"vulns"`      // unique findings over all hosts
 	VulnHosts  int        `json:"vuln_hosts"` // hosts with critical or high findings
 	LastScan   int64      `json:"last_scan"`
-	Unassessed int        `json:"unassessed"`
+	Unassessed int        `json:"unassessed"` // hosts whose vulnerability lookup is missing or incomplete
 }
 
 // Upcoming is a maintenance window that will install something.
@@ -455,11 +465,11 @@ func (c *Core) overviewOf(rows []HostRow) Overview {
 		}
 		t := &o.Totals
 		t.Hosts++
-		switch r.State {
-		case StateOK:
-			t.OK++
-		case StateError, StateOffline:
+		switch {
+		case r.failing():
 			t.Errors++
+		case r.State == StateOK:
+			t.OK++
 		}
 		if r.Security > 0 {
 			t.Security++
@@ -486,7 +496,7 @@ func (c *Core) overviewOf(rows []HostRow) Overview {
 			t.VulnHosts++
 		}
 		rk := c.HostRisk(r.ID)
-		if rk.Updated == 0 && r.Scanned > 0 {
+		if r.Incomplete {
 			t.Unassessed++
 		}
 		for _, sw := range rk.Software {
@@ -519,10 +529,11 @@ func (c *Core) overviewOf(rows []HostRow) Overview {
 // SoftwareEntry is one software version on one host (page "Wichtige Pakete").
 type SoftwareEntry struct {
 	SoftwareRisk
-	HostID   string `json:"host_id"`
-	Host     string `json:"host"`
-	HostOS   string `json:"host_os"`
-	Assessed bool   `json:"assessed"`
+	HostID string `json:"host_id"`
+	Host   string `json:"host"`
+	HostOS string `json:"host_os"`
+	// Assessed: no findings means "none known" (false also where OSV does not know the package).
+	Assessed bool `json:"assessed"`
 	// Kept: packages of this software whose update apt holds back; Holds: the packages on hold
 	// (apt-mark hold) among everything held back on the host – usually the reason.
 	Kept  []string `json:"kept,omitempty"`
@@ -546,7 +557,7 @@ func (c *Core) SoftwareList() []SoftwareEntry {
 			}
 		}
 		for _, sw := range list {
-			e := SoftwareEntry{SoftwareRisk: sw, HostID: h.ID, Host: h.Name, HostOS: st.Inv.OS.Name, Assessed: rk.Updated > 0 && rk.Online}
+			e := SoftwareEntry{SoftwareRisk: sw, HostID: h.ID, Host: h.Name, HostOS: st.Inv.OS.Name, Assessed: rk.Updated > 0 && rk.Online && sw.Checked}
 			for _, n := range sw.Packages {
 				if slices.Contains(st.Inv.KeptBack, n) {
 					e.Kept = append(e.Kept, n)

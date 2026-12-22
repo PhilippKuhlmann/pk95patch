@@ -330,17 +330,29 @@ func (s *Store) UserByID(id int64) (User, error) {
 	return u, err
 }
 
-// SetPassword replaces the password hash and ends all other sessions of the user.
-func (s *Store) SetPassword(userID int64, hash, keepToken string) error {
-	if _, err := s.db.Exec("UPDATE users SET password_hash = ? WHERE id = ?", hash, userID); err != nil {
+// SetPassword replaces the password hash oldHash and ends all other sessions of the user, both or
+// nothing. ErrNotFound: the password is no longer the one that was checked – somebody who only
+// knows the old one must not undo a change made at the same time.
+func (s *Store) SetPassword(userID int64, oldHash, hash, keepToken string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
 		return err
 	}
-	return s.EndOtherSessions(userID, keepToken)
+	defer tx.Rollback()
+	if err := affected(tx.Exec("UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?", hash, userID, oldHash)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(endOtherSessions, userID, hashToken(keepToken)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
+
+const endOtherSessions = "DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?"
 
 // EndOtherSessions signs the user out everywhere else.
 func (s *Store) EndOtherSessions(userID int64, keepToken string) error {
-	_, err := s.db.Exec("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?", userID, hashToken(keepToken))
+	_, err := s.db.Exec(endOtherSessions, userID, hashToken(keepToken))
 	return err
 }
 
@@ -355,6 +367,16 @@ func (s *Store) CreateSession(token string, userID int64, ttl time.Duration) err
 	_, err := s.db.Exec("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?)",
 		hashToken(token), userID, now.Unix(), now.Add(ttl).Unix(), now.Unix())
 	return err
+}
+
+// CreatePasswordSession stores a session for a user whose password was checked against u.Hash.
+// ErrNotFound: the password was changed since – checking takes a while, and the change must end
+// this sign-in like all others.
+func (s *Store) CreatePasswordSession(token string, u User, ttl time.Duration) error {
+	now := time.Now()
+	return affected(s.db.Exec(`INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen)
+		SELECT ?, id, ?, ?, ? FROM users WHERE id = ? AND password_hash = ?`,
+		hashToken(token), now.Unix(), now.Add(ttl).Unix(), now.Unix(), u.ID, u.Hash))
 }
 
 // SessionLimits ends a session after Idle without use and at the latest Max after sign-in
@@ -541,7 +563,18 @@ func (s *Store) SetJobSummary(id int64, summary string) error {
 // JobsCreated lists the jobs of the kinds created in [from, to), oldest first, with their
 // package changes (without output) – for reports.
 func (s *Store) JobsCreated(from, to int64, kinds []string) ([]model.Job, error) {
-	q := "SELECT " + jobCols + ", '', changes FROM jobs WHERE created >= ? AND created < ?"
+	return s.jobsBetween("created", from, to, kinds)
+}
+
+// JobsEnded is JobsCreated for the jobs that ended in [from, to). Every ended job is in exactly one
+// period; by its creation one that is still running when a report is made would be in none.
+func (s *Store) JobsEnded(from, to int64, kinds []string) ([]model.Job, error) {
+	return s.jobsBetween("ended", from, to, kinds)
+}
+
+// jobsBetween: column is "created" or "ended".
+func (s *Store) jobsBetween(column string, from, to int64, kinds []string) ([]model.Job, error) {
+	q := "SELECT " + jobCols + ", '', changes FROM jobs WHERE " + column + " >= ? AND " + column + " < ?"
 	args := []any{from, to}
 	if len(kinds) > 0 {
 		q += " AND kind IN (?" + repeat(",?", len(kinds)-1) + ")"
@@ -754,10 +787,10 @@ func (s *Store) FailStale(reason func(model.Job) string) ([]model.Job, error) {
 	return out, nil
 }
 
-// CancelJob cancels a queued job.
-func (s *Store) CancelJob(id int64) error {
+// CancelJob cancels a queued job; why is its summary.
+func (s *Store) CancelJob(id int64, why string) error {
 	return affected(s.db.Exec("UPDATE jobs SET state = ?, ended = ?, summary = ? WHERE id = ? AND state = ?",
-		model.JobCanceled, time.Now().Unix(), "Abgebrochen", id, model.JobQueued))
+		model.JobCanceled, time.Now().Unix(), why, id, model.JobQueued))
 }
 
 // CancelHostJobs cancels all queued jobs of a host and returns how many.
@@ -772,10 +805,12 @@ func (s *Store) CancelHostJobs(hostID string) (int, error) {
 }
 
 // PruneJobs deletes finished jobs older than maxAge, keeping at least the newest keep per host.
-func (s *Store) PruneJobs(maxAge time.Duration, keep int) error {
-	_, err := s.db.Exec(`DELETE FROM jobs WHERE ended > 0 AND ended < ? AND id NOT IN (
+// Installations stay at least for installs: rollout rings read from them what is proven.
+func (s *Store) PruneJobs(maxAge time.Duration, keep int, installs time.Duration) error {
+	now := time.Now()
+	_, err := s.db.Exec(`DELETE FROM jobs WHERE ended > 0 AND ended < ? AND (kind NOT IN (?, ?) OR ended < ?) AND id NOT IN (
 		SELECT id FROM (SELECT id, ROW_NUMBER() OVER (PARTITION BY host_id ORDER BY id DESC) AS n FROM jobs) WHERE n <= ?)`,
-		time.Now().Add(-maxAge).Unix(), keep)
+		now.Add(-maxAge).Unix(), model.JobUpgrade, model.JobRelease, now.Add(-installs).Unix(), keep)
 	return err
 }
 

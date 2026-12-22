@@ -30,6 +30,8 @@ func TestParse(t *testing.T) {
 	}
 }
 
+var newDigest = "sha256:" + strings.Repeat("2", 64)
+
 // A registry that wants an anonymous token first (like Docker Hub) and one that is private.
 func TestDigest(t *testing.T) {
 	var srv *httptest.Server
@@ -51,7 +53,7 @@ func TestDigest(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			w.Header().Set("Docker-Content-Digest", "sha256:new")
+			w.Header().Set("Docker-Content-Digest", newDigest)
 		case strings.HasPrefix(r.URL.Path, "/v2/private/"):
 			w.Header().Set("Www-Authenticate", `Bearer realm="`+srv.URL+`/token",service="registry.test",scope="repository:private/app:pull"`)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -63,7 +65,7 @@ func TestDigest(t *testing.T) {
 	host := strings.TrimPrefix(srv.URL, "http://")
 	c := &Client{HTTP: srv.Client(), Scheme: "http"}
 	d, err := c.Digest(context.Background(), host+"/library/nginx:1.27")
-	if err != nil || d != "sha256:new" {
+	if err != nil || d != newDigest {
 		t.Errorf("digest %q %v", d, err)
 	}
 	if _, err := c.Digest(context.Background(), host+"/private/app"); !errors.Is(err, ErrAuth) {
@@ -82,12 +84,13 @@ func TestProxyNameCheck(t *testing.T) {
 			return []netip.Addr{netip.MustParseAddr("10.1.2.3")}, nil
 		case "mixed.example":
 			return []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("192.168.1.1")}, nil
-		case "unknown.example":
+		case "unknown.example", "10.1", "127.1", "0x7f.1", "2130706433", "10.0.0.0x1", "10.1.", "１０.１":
 			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 		}
 		return []netip.Addr{netip.MustParseAddr("8.8.8.8")}, nil
 	}}
-	for host, want := range map[string]bool{"intern.example": false, "mixed.example": false, "registry-1.docker.io": true, "unknown.example": true} {
+	for host, want := range map[string]bool{"intern.example": false, "mixed.example": false, "registry-1.docker.io": true, "unknown.example": true,
+		"10.1": false, "127.1": false, "0x7f.1": false, "2130706433": false, "10.0.0.0x1": false, "10.1.": false, "１０.１": false} {
 		if err := g.checkName(context.Background(), host); (err == nil) != want {
 			t.Errorf("%s: %v", host, err)
 		}
