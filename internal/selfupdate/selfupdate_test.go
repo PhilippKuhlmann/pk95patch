@@ -161,6 +161,12 @@ func TestUpdate(t *testing.T) {
 	if h.installed(t) != "1.0.1" || st.State != Done || st.From != "1.0.0" || st.Version != "1.0.1" || st.Error != "" {
 		t.Errorf("status %+v", st)
 	}
+	// the agents get the signed description exactly as published
+	for _, name := range []string{ManifestFile, SigFile} {
+		if b, _ := os.ReadFile(filepath.Join(h.AgentDir, name)); len(b) == 0 || string(b) != string(s.files["/download/v1.0.1/"+name]) {
+			t.Errorf("%s next to the agents = %q", name, b)
+		}
+	}
 	if _, _, ok := Requested(h.DataDir); ok {
 		t.Error("the request is still there: the path unit would start the helper again")
 	}
@@ -182,6 +188,9 @@ func TestUpdateRestores(t *testing.T) {
 	}
 	if st, _ := LastStatus(); h.installed(t) != "1.0.0" || st.State != Failed || !st.Restored || st.Error == "" {
 		t.Errorf("status %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(h.AgentDir, ManifestFile)); err == nil {
+		t.Error("the description of the failed version is left")
 	}
 }
 

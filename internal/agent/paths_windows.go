@@ -80,3 +80,7 @@ func replaceExe(tmp, exe string) error {
 
 // CleanupOld removes the program file a self-update moved aside.
 func CleanupOld(exe string) { _ = os.Remove(strings.TrimSuffix(exe, ".exe") + ".old.exe") }
+
+// stopped: at the time limit powershell.exe is ended (the installations run in the Windows services
+// and go on).
+func stopped(*exec.ExitError) bool { return true }

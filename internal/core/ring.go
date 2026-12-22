@@ -2,6 +2,9 @@ package core
 
 import (
 	"fmt"
+	"log"
+	"maps"
+	"regexp"
 	"slices"
 	"time"
 
@@ -23,10 +26,21 @@ type RingInfo struct {
 	Waiting []string `json:"waiting"` // updates still waiting for the earlier ring
 }
 
+// kbRe: a Windows update. Its number names one certain update, so the number alone is compared:
+// as an open update its version is "verfügbar", installed "installiert".
+var kbRe = regexp.MustCompile(`^KB[0-9]+$`)
+
+func ringKey(name, version string) string {
+	if kbRe.MatchString(name) {
+		return name
+	}
+	return name + "=" + version
+}
+
 type ringState struct {
 	at        time.Time
 	name      string
-	proven    map[string]int64 // "name=version" → first successful install in the earlier ring
+	proven    map[string]int64 // ringKey → first successful install in the earlier ring
 	installed map[string]bool  // package names present in the earlier ring
 	paused    string
 }
@@ -52,7 +66,8 @@ func (c *Core) ringOf(g model.Group, now time.Time) *ringState {
 			}
 		}
 	}
-	jobs, _ := c.St.JobsCreated(now.AddDate(0, 0, -120).Unix(), now.Unix()+1, []string{model.JobUpgrade, model.JobRelease})
+	from := now.AddDate(0, 0, -120).Unix()
+	jobs, _ := c.St.JobsCreated(from, now.Unix()+1, []string{model.JobUpgrade, model.JobRelease})
 	last := map[string]model.Job{} // newest finished installation per host
 	for _, j := range jobs {
 		if _, ok := hosts[j.HostID]; !ok {
@@ -61,7 +76,7 @@ func (c *Core) ringOf(g model.Group, now time.Time) *ringState {
 		switch j.State {
 		case model.JobOK:
 			for _, ch := range j.Changes {
-				k := ch.Name + "=" + ch.To
+				k := ringKey(ch.Name, ch.To)
 				if t, ok := rs.proven[k]; !ok || j.Ended < t {
 					rs.proven[k] = j.Ended
 				}
@@ -69,6 +84,18 @@ func (c *Core) ringOf(g model.Group, now time.Time) *ringState {
 			last[j.HostID] = j
 		case model.JobFailed:
 			last[j.HostID] = j
+		}
+	}
+	// Windows lists an update as installed only after the restart, so the job seldom has it; the
+	// history of the client does, with the time.
+	ids := slices.Collect(maps.Keys(hosts))
+	kbs, err := c.St.WindowsInstalls(ids, from)
+	if err != nil {
+		log.Printf("ring %s: %v", rs.name, err)
+	}
+	for name, at := range kbs {
+		if t, ok := rs.proven[name]; kbRe.MatchString(name) && (!ok || at < t) {
+			rs.proven[name] = at
 		}
 	}
 	for id, j := range last {
@@ -90,10 +117,10 @@ func (c *Core) ringOf(g model.Group, now time.Time) *ringState {
 // ringAllows: may the later ring install this update now?
 func ringAllows(rs *ringState, g model.Group, st HostState, u hostscript.Upgrade, now time.Time) bool {
 	wait := time.Duration(g.AfterDays) * 24 * time.Hour
-	if t, ok := rs.proven[u.Name+"="+u.New]; ok {
+	if t, ok := rs.proven[ringKey(u.Name, u.New)]; ok {
 		return now.Sub(time.Unix(t, 0)) >= wait
 	}
-	if rs.installed[u.Name] {
+	if rs.installed[u.Name] && !kbRe.MatchString(u.Name) {
 		return false // the earlier ring has the package but not this version yet
 	}
 	first := st.FirstSeen[u.Name+"="+u.New]

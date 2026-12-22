@@ -16,6 +16,7 @@ import (
 	"pk95patch/internal/hostscript"
 	"pk95patch/internal/model"
 	"pk95patch/internal/notify"
+	"pk95patch/internal/selfupdate"
 	"pk95patch/internal/sshx"
 	"pk95patch/internal/store"
 )
@@ -817,11 +818,11 @@ func (s *Server) poll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
-// agentUpdate offers the server's agent build when the agent runs another version. Development
+// agentUpdate offers the server's agent build when the agent runs an older version. Development
 // builds ("dev") are never replaced or offered.
 func (s *Server) agentUpdate(req model.AgentPoll) *model.AgentUpdate {
 	want := s.Agents.Version()
-	if s.C.Settings().NoAgentUpdate || req.Arch == "" || req.Version == "" || req.Version == want ||
+	if s.C.Settings().NoAgentUpdate || req.Arch == "" || req.Version == "" || !selfupdate.Newer(want, req.Version) ||
 		strings.HasPrefix(want, "dev") || strings.HasPrefix(req.Version, "dev") {
 		return nil
 	}
@@ -830,7 +831,8 @@ func (s *Server) agentUpdate(req model.AgentPoll) *model.AgentUpdate {
 	if !ok {
 		return nil
 	}
-	return &model.AgentUpdate{Version: want, Path: "/agent/download/" + goos + "/" + req.Arch, SHA256: b.SHA256}
+	m, sig := s.Agents.Release()
+	return &model.AgentUpdate{Version: want, Path: "/agent/download/" + goos + "/" + req.Arch, SHA256: b.SHA256, Manifest: m, Signature: sig}
 }
 
 func (s *Server) result(w http.ResponseWriter, r *http.Request) {

@@ -70,6 +70,23 @@ jobs:
           for i in $(seq 30); do curl -fsSk https://127.0.0.1:8445/api/session && break; sleep 1; done
           curl -fsSk https://127.0.0.1:8445/api/session
           docker exec pk95test ls /opt/pk95patch/agents | grep -c . | grep -qx 4
+      # Agents install only signed updates, and the key is not here: take the signed files of the
+      # release. It must exist – publish it with its files, which also creates the tag.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.PUSH == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Signed agent files of the release
+        if: env.PUSH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for i in $(seq 10); do
+            gh release download "$TAG" --clobber --dir signed-agents --pattern 'pk95patch-agent-*' --pattern 'release.json*' && break
+            echo "release $TAG is not there yet"; sleep 60
+          done
+          go run ./cmd/pk95patch-release verify -version "${TAG#v}" signed-agents
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: env.PUSH == 'true'
         with:

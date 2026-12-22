@@ -348,6 +348,10 @@ type AgentUpdate struct {
 	Version string `json:"version"`
 	Path    string `json:"path"`   // download path on the server, /agent/download/<os>/<arch>
 	SHA256  string `json:"sha256"` // the agent refuses a file with another checksum
+	// Manifest is the signed description of the release (release.json, its exact bytes) and
+	// Signature its signature. Agents before the check ignore both.
+	Manifest  []byte `json:"manifest,omitempty"`
+	Signature []byte `json:"signature,omitempty"`
 }
 
 // AgentJob is the answer of a poll: a job to run, or ID 0 for none.
@@ -365,6 +369,9 @@ type AgentJob struct {
 type AgentProgress struct {
 	ID  int64  `json:"id"`
 	Log string `json:"log"`
+	// Overdue: the time limit is over, but the job goes on – a package manager is still at work
+	// and must not be cut off. Sent at least once a minute until the job ends.
+	Overdue bool `json:"overdue,omitempty"`
 }
 
 // AgentResult is POST /agent/v1/result.

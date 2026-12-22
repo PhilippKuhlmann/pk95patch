@@ -532,6 +532,12 @@ func (s *Store) SetJobOutput(id int64, output string) error {
 	return err
 }
 
+// SetJobSummary notes something about a job while it runs.
+func (s *Store) SetJobSummary(id int64, summary string) error {
+	_, err := s.db.Exec("UPDATE jobs SET summary = ? WHERE id = ? AND state = ?", summary, id, model.JobRunning)
+	return err
+}
+
 // JobsCreated lists the jobs of the kinds created in [from, to), oldest first, with their
 // package changes (without output) – for reports.
 func (s *Store) JobsCreated(from, to int64, kinds []string) ([]model.Job, error) {

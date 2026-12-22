@@ -48,6 +48,33 @@ func (s *Store) HasPkgEvent(hostID, name, version string, from int64) (bool, err
 	return n > 0, err
 }
 
+// WindowsInstalls: the Windows updates (KB…) installed on one of the hosts since from, with the
+// time of the first installation.
+func (s *Store) WindowsInstalls(hostIDs []string, from int64) (map[string]int64, error) {
+	out := map[string]int64{}
+	for _, id := range hostIDs {
+		rows, err := s.db.Query("SELECT name, MIN(ts) FROM pkg_events WHERE host_id = ? AND name GLOB 'KB[0-9]*' AND action = 'install' AND ts >= ? GROUP BY name", id, from)
+		if err != nil {
+			return out, err
+		}
+		for rows.Next() {
+			var name string
+			var ts int64
+			if err := rows.Scan(&name, &ts); err != nil {
+				rows.Close()
+				return out, err
+			}
+			if t, ok := out[name]; !ok || ts < t {
+				out[name] = ts
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
 // PkgFilter selects package changes of a host, newest first.
 type PkgFilter struct {
 	HostID   string

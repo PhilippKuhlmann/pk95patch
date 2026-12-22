@@ -10,6 +10,15 @@ fi
 pk_refresh
 avail=$(mktemp)
 pk_upgradable >"$avail"
+if [ -n "$pk_simerr" ]; then
+	rm -f "$avail"
+	sec error
+	echo "$pk_simerr"
+	sec status
+	echo 3
+	sec end
+	exit 3
+fi
 held=""
 case $PM in
 apt) held=$(apt-mark showhold 2>/dev/null) ;;
@@ -45,17 +54,10 @@ while IFS='	' read -r name cur new secu origin; do
 done <"$avail"
 rm -f "$avail"
 # blocked updates must not come in as dependencies either: hold them for this run (released at
-# the end and by the EXIT trap)
-pk_tmphold=""
+# the end, by the EXIT trap or by the next script)
 if [ "$PM" = apt ] && [ -n "$blockhold" ]; then
-	for b in $blockhold; do
-		printf '%s\n' "$held" | grep -qx "$b" || pk_tmphold="$pk_tmphold $b"
-	done
-	if [ -n "$pk_tmphold" ]; then
-		# shellcheck disable=SC2086
-		apt-mark hold $pk_tmphold >/dev/null 2>&1
-		log "Für diesen Lauf gesperrt:$pk_tmphold"
-	fi
+	# shellcheck disable=SC2046
+	pk_hold $(for b in $blockhold; do printf '%s\n' "$held" | grep -qxF "$b" || echo "$b"; done)
 fi
 pm_mode=$PM
 gone="" bad="" extra=""
@@ -124,17 +126,10 @@ else
 					if pk_match "$ipkg" $PK95_EXCLUDE && ! printf '%s\n' "$held" | grep -qx "$ipkg"; then tmphold="$tmphold $ipkg"; fi
 				done
 			fi
-			if [ -n "$tmphold" ]; then
-				# shellcheck disable=SC2086
-				apt-mark hold $tmphold >/dev/null 2>&1
-				log "Für dieses Upgrade gesperrt:$tmphold"
-			fi
+			# shellcheck disable=SC2086
+			if [ -n "$tmphold" ]; then pk_hold $pk_tmphold $tmphold; fi
 			pk_apt_retry apt-get -q -y -o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade
 			rc=$?
-			if [ -n "$tmphold" ]; then
-				# shellcheck disable=SC2086
-				apt-mark unhold $tmphold >/dev/null 2>&1
-			fi
 		fi
 		;;
 	apt)
@@ -164,11 +159,7 @@ else
 		;;
 	esac
 fi
-if [ -n "$pk_tmphold" ]; then
-	# shellcheck disable=SC2086
-	apt-mark unhold $pk_tmphold >/dev/null 2>&1
-	pk_tmphold=""
-fi
+pk_release
 set +f
 if [ -n "$hooked" ]; then
 	pk_hooks post-upgrade "${list# }" "$rc"

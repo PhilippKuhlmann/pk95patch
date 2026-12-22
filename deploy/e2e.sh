@@ -71,6 +71,8 @@ api -X POST "$B/api/update/install" >/dev/null
 phase done 0.2.1
 is "program" "$(/usr/local/bin/pk95patch version | cut -d' ' -f2)" 0.2.1
 is "agents" "$(cat /opt/pk95patch/agents/pk95patch-agent-linux-amd64)" "agent 0.2.1"
+cmp "$site/download/v0.2.1/release.json" /opt/pk95patch/agents/release.json || die "the agents get no signed description"
+cmp "$site/download/v0.2.1/release.json.sig" /opt/pk95patch/agents/release.json.sig || die "the agents get no signature"
 
 echo "== a version that does not start"
 publish 0.2.2 broken
@@ -79,6 +81,7 @@ api -X POST "$B/api/update/install" >/dev/null
 phase failed 0.2.1
 is "program" "$(/usr/local/bin/pk95patch version | cut -d' ' -f2)" 0.2.1
 is "agents" "$(cat /opt/pk95patch/agents/pk95patch-agent-linux-amd64)" "agent 0.2.1"
+cmp "$site/download/v0.2.1/release.json" /opt/pk95patch/agents/release.json || die "description of the wrong version"
 systemctl is-active pk95patch pk95patch-update.path
 [ ! -e /var/lib/pk95patch/update/request.json ] || die "the request is still there"
 

@@ -538,8 +538,9 @@ type Inventory struct {
 	KeptBack []string `json:"kept_back,omitempty"`
 	// Removals: packages the (Proxmox) dist-upgrade would remove.
 	Removals []string `json:"removals,omitempty"`
-	// RepoIssues: known repository problems, e.g. "enterprise-unauthorized" (Proxmox
-	// enterprise repository without subscription).
+	// RepoIssues: known repository problems: "enterprise-unauthorized" (Proxmox enterprise
+	// repository without subscription), "fetch-failed:<host or repository>" (not loaded: updates
+	// from it are missing or old).
 	RepoIssues []string `json:"repo_issues,omitempty"`
 	// FullPlan: what "apt full-upgrade" would install and remove on top (only with KeptBack).
 	FullPlan *FullPlan `json:"full_plan,omitempty"`
@@ -549,6 +550,9 @@ type Inventory struct {
 	Container  string    `json:"container,omitempty"`
 	VM         string    `json:"vm,omitempty"`
 	Upgradable []Upgrade `json:"upgradable"`
+	// UpgradableKnown: false when the package manager could not work the updates out (Error says
+	// why): the empty list then does not mean "no updates".
+	UpgradableKnown bool `json:"-"`
 	// Reboot: "no", "yes" (distribution marker) or "kernel" (newer kernel installed).
 	Reboot     string   `json:"reboot"`
 	RebootPkgs []string `json:"reboot_pkgs,omitempty"`
@@ -1035,6 +1039,7 @@ func Parse(out string) Inventory {
 		}
 	}
 	adv := parseAdvisories(s["advisories"])
+	_, inv.UpgradableKnown = s["upgradable"]
 	for _, l := range s["upgradable"] {
 		f := strings.Split(l, "\t")
 		if len(f) < 4 || f[0] == "" || f[2] == "" {

@@ -106,9 +106,17 @@ func (c *Core) tick() {
 
 // failStale ends agent jobs that ran into their timeout or were never picked up.
 func (c *Core) failStale(now time.Time) {
+	c.mu.Lock()
+	if c.started.IsZero() {
+		c.started = now
+	}
+	c.mu.Unlock()
 	ended, err := c.St.FailStale(func(j model.Job) string {
 		switch {
 		case j.State == model.JobRunning && j.Started > 0 && now.Unix()-j.Started > int64(hostscript.Timeout(j.Kind))+300:
+			if c.overdueAlive(j, now) {
+				return ""
+			}
 			return "Zeitlimit überschritten – keine Antwort vom Client"
 		case j.State == model.JobQueued && j.Deadline > 0 && now.Unix() >= j.Deadline:
 			return "Nicht ausgeführt: Frist verstrichen (Wartungsfenster vorbei oder Client nicht erreichbar)"
@@ -133,6 +141,8 @@ func kindLabel(k string) string {
 		return "Update-Installation"
 	case model.JobReboot:
 		return "Neustart"
+	case model.JobRelease:
+		return "Distributions-Upgrade"
 	}
 	return k
 }

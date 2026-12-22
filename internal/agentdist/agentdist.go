@@ -62,6 +62,23 @@ type Catalog struct {
 	cache        map[string]cached
 }
 
+// The signed description of the release the agent files belong to lies next to them; the agents
+// check it (agent.SelfUpdate).
+const (
+	ManifestFile = "release.json"
+	SigFile      = "release.json.sig"
+)
+
+// Release returns the signed description of the agent files (nil = none, a build of its own).
+func (c *Catalog) Release() (manifest, sig []byte) {
+	m, err := os.ReadFile(filepath.Join(c.dir, ManifestFile))
+	s, serr := os.ReadFile(filepath.Join(c.dir, SigFile))
+	if err != nil || serr != nil || len(m) > 256<<10 || len(s) > 1<<10 {
+		return nil, nil
+	}
+	return m, s
+}
+
 // NewCatalog serves the binaries in dir, built as version.
 func NewCatalog(dir, version string) *Catalog {
 	return &Catalog{dir: dir, version: version, cache: map[string]cached{}}

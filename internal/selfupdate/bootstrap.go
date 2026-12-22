@@ -84,6 +84,9 @@ func (s Server) Install(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := m.Save(stage); err != nil {
+		return err
+	}
 
 	fmt.Println("Dienst einrichten …")
 	for dir, mode := range map[string]os.FileMode{"/opt/pk95patch": 0o755, serverAgent: 0o755, filepath.Dir(serverEnv): 0o755, filepath.Dir(serverExe): 0o755} {
@@ -99,7 +102,7 @@ func (s Server) Install(ctx context.Context) error {
 		}
 		return os.Rename(tmp, target)
 	}
-	for _, name := range AgentFiles() {
+	for _, name := range append(AgentFiles(), ManifestFile, SigFile) {
 		if err := put(name, filepath.Join(serverAgent, name)); err != nil {
 			return err
 		}

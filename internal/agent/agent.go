@@ -25,9 +25,11 @@ import (
 	"strings"
 	"time"
 
+	"pk95patch/internal/agentdist"
 	"pk95patch/internal/hostscript"
 	"pk95patch/internal/livelog"
 	"pk95patch/internal/model"
+	"pk95patch/internal/selfupdate"
 )
 
 // Version of the agent (set by cmd/pk95patch-agent from -ldflags).
@@ -307,8 +309,33 @@ func (a *Agent) mayUpdate(version string) bool {
 	return !failed || time.Since(t) > time.Hour
 }
 
-// SelfUpdate downloads the offered build from the server, checks its SHA-256 and replaces the
-// program file atomically (a running process keeps its old file).
+// signedSum checks the signature of the release with the key built into this agent and returns the
+// SHA-256 of the build for this platform. The server only passes the release on: whoever controls
+// it can at most offer a genuine, newer one.
+func signedSum(u model.AgentUpdate) (string, error) {
+	if len(u.Manifest) == 0 || len(u.Signature) == 0 {
+		return "", errors.New("die Agent-Dateien auf dem Server haben keine Signatur – sie gehören nicht zu einer veröffentlichten Version von PK95 Patch")
+	}
+	m, err := selfupdate.Open(u.Manifest, u.Signature)
+	if err != nil {
+		return "", err
+	}
+	if m.Version != u.Version {
+		return "", fmt.Errorf("angeboten ist die Version %.40q, signiert %s", u.Version, m.Version)
+	}
+	if !selfupdate.Newer(m.Version, Version) {
+		return "", fmt.Errorf("installiert ist %s, die Version %s ist nicht neuer", Version, m.Version)
+	}
+	name := agentdist.FileName(runtime.GOOS, runtime.GOARCH)
+	f, ok := m.Files[name]
+	if !ok {
+		return "", fmt.Errorf("die Version %s enthält die Datei %s nicht", m.Version, name)
+	}
+	return f.SHA256, nil
+}
+
+// SelfUpdate downloads the offered build from the server, checks it against the signed release and
+// replaces the program file atomically (a running process keeps its old file).
 func (a *Agent) SelfUpdate(ctx context.Context, u model.AgentUpdate) error {
 	if !a.Cfg.trusted() {
 		return errors.New("keine geschützte Verbindung zum Server (HTTPS mit geprüftem Zertifikat) – Agent mit dem Befehl aus der Weboberfläche neu installieren")
@@ -316,13 +343,12 @@ func (a *Agent) SelfUpdate(ctx context.Context, u model.AgentUpdate) error {
 	if !strings.HasPrefix(u.Path, "/agent/download/") || strings.Contains(u.Path, "..") {
 		return fmt.Errorf("ungültiger Download-Pfad %q", u.Path)
 	}
-	want := strings.ToLower(strings.TrimSpace(u.SHA256))
-	if len(want) != 64 {
-		return errors.New("keine gültige Prüfsumme angegeben")
+	want, err := signedSum(u)
+	if err != nil {
+		return err
 	}
 	exe := a.Exe
 	if exe == "" {
-		var err error
 		if exe, err = os.Executable(); err != nil {
 			return err
 		}
@@ -410,7 +436,7 @@ func (a *Agent) handle(ctx context.Context, job model.AgentJob) {
 		live := &livelog.Buf{}
 		stop := make(chan struct{})
 		done := make(chan struct{})
-		go func() { defer close(done); a.progress(job.ID, live, stop) }()
+		go func() { defer close(done); a.progress(job.ID, live, time.Now().Add(timeout), stop) }()
 		res.Output, res.Log, res.Exit, err = a.Exec(jctx, script, live)
 		close(stop)
 		<-done
@@ -442,12 +468,17 @@ func (a *Agent) handle(ctx context.Context, job model.AgentJob) {
 // progressEvery: how often the log of a running job goes to the server.
 var progressEvery = 4 * time.Second
 
+// overdueEvery: how often the server hears that a job goes on after its time limit.
+var overdueEvery = time.Minute
+
 // progress posts the log of a running job until stop is closed (best effort: errors and
-// servers without the endpoint are ignored).
-func (a *Agent) progress(id int64, live *livelog.Buf, stop <-chan struct{}) {
+// servers without the endpoint are ignored). After the time limit it also says that the job goes
+// on, whether there is a new log or not.
+func (a *Agent) progress(id int64, live *livelog.Buf, limit time.Time, stop <-chan struct{}) {
 	t := time.NewTicker(progressEvery)
 	defer t.Stop()
 	var sent int64
+	var said time.Time
 	for {
 		select {
 		case <-stop:
@@ -455,12 +486,13 @@ func (a *Agent) progress(id int64, live *livelog.Buf, stop <-chan struct{}) {
 		case <-t.C:
 		}
 		log, total := live.Tail(64 << 10)
-		if total == sent {
+		overdue := time.Now().After(limit)
+		if total == sent && (!overdue || time.Since(said) < overdueEvery) {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := a.send.post(ctx, "/agent/v1/progress", model.AgentProgress{ID: id, Log: log}, nil); err == nil {
-			sent = total
+		if err := a.send.post(ctx, "/agent/v1/progress", model.AgentProgress{ID: id, Log: log, Overdue: overdue}, nil); err == nil {
+			sent, said = total, time.Now()
 		}
 		cancel()
 	}
@@ -479,7 +511,8 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// RunScript runs a script with /bin/sh -s in its own process group (killed on timeout).
+// RunScript runs a script with /bin/sh -s in its own process group. ctx is its time limit: a running
+// package manager is never cut off, so it may return much later.
 func RunScript(ctx context.Context, script string, live io.Writer) (string, string, int, error) {
 	cmd, cleanup, err := scriptCommand(ctx, script)
 	if err != nil {
@@ -497,9 +530,9 @@ func RunScript(ctx context.Context, script string, live io.Writer) (string, stri
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
-	case ctx.Err() != nil:
+	case ctx.Err() != nil && (!errors.As(err, &ee) || stopped(ee)):
 		return out.buf.String(), errOut.buf.String(), -1, errors.New("Zeitlimit überschritten")
-	case errors.As(err, &ee):
+	case errors.As(err, &ee): // also of a script that finished after the limit (stopScript)
 		exit, err = ee.ExitCode(), nil
 	}
 	return out.buf.String(), errOut.buf.String(), exit, err
