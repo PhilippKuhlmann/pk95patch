@@ -120,8 +120,25 @@ func scriptCommand(ctx context.Context, script string) (*exec.Cmd, func(), error
 
 func newExeName(exe string) string { return exe + ".new" }
 
-// replaceExe puts the new program file in place (atomic rename).
-func replaceExe(tmp, exe string) error { return os.Rename(tmp, exe) }
+// oldExeName: the previous version while the new one is on trial (trial.go).
+func oldExeName(exe string) string { return exe + ".old" }
+
+// replaceExe puts the new program file in place (atomic rename); the previous one stays as a
+// second name of the same file until then.
+func replaceExe(tmp, exe string) error {
+	_ = os.Remove(oldExeName(exe))
+	_ = os.Link(exe, oldExeName(exe)) // a file system without links: no way back, but the update counts
+	if err := os.Rename(tmp, exe); err != nil {
+		_ = os.Remove(oldExeName(exe))
+		return err
+	}
+	return nil
+}
+
+// restoreExe puts the previous version back.
+func restoreExe(exe string) error { return os.Rename(oldExeName(exe), exe) }
+
+func cleanupOld(exe string) { _ = os.Remove(oldExeName(exe)) }
 
 // stopped: a signal of stopScript ended the script (lib.sh answers TERM with 143), it did not
 // finish by itself.

@@ -31,6 +31,9 @@ const (
 	rebootWindow = 15 * time.Minute
 	// bootSlack: tolerance (seconds) when an uptime is compared with the time of a restart.
 	bootSlack = 120
+	// rebootMissed: a client that is still up that long after its restart was ordered did not
+	// restart (seconds; the longest countdown is 15 minutes, windowsCountdown).
+	rebootMissed = 25 * 60
 	// rebootRefused: how the message of reboot.sh starts when its guard saw guests or tasks.
 	rebootRefused = "Neustart zurückgestellt"
 	// queuedLimit: a job without deadline is dropped when it waited that long.
@@ -697,7 +700,7 @@ func (c *Core) Complete(j model.Job, stdout, stderr string, exit int, errMsg str
 				c.Alert("reboot_ok", "info", h.Name, "Neustart ausgelöst", "Auslöser: "+j.Trigger)
 			})
 		} else {
-			failed = firstNonEmpty(errMsg, fmt.Sprintf("Neustart nicht bestätigt (Exit-Code %d)", exit))
+			failed = firstNonEmpty(errMsg, inv.Error, fmt.Sprintf("Neustart nicht bestätigt (Exit-Code %d)", exit))
 		}
 	case model.JobPVE:
 		okN, bad := 0, []string{}
@@ -902,7 +905,7 @@ func (c *Core) saveInventory(hostID string, jobID int64, inv hostscript.Inventor
 		}
 	}
 	inv.Installed = nil
-	stuck := false
+	stuck, missed := false, false
 	c.updateState(hostID, func(s *HostState) {
 		if !inv.UpgradableKnown {
 			// the updates could not be worked out after an installation: what was open stays open,
@@ -950,13 +953,24 @@ func (c *Core) saveInventory(hostID string, jobID int64, inv hostscript.Inventor
 		if !inv.RebootRequired() {
 			s.RebootStuck = 0
 		}
-		if s.RebootCheck && (upgrade || inv.Uptime > 0 && inv.Uptime <= now-s.RebootAt+bootSlack) {
+		switch {
+		case !s.RebootCheck:
+		case upgrade || inv.Uptime > 0 && inv.Uptime <= now-s.RebootAt+bootSlack:
 			s.RebootCheck = false
 			if !upgrade && inv.RebootRequired() && s.RebootStuck == 0 {
 				s.RebootStuck, stuck = now, true
 			}
+		case inv.Uptime <= 0 || inv.Container != "": // may be the uptime of its host
+		case now-s.RebootAt < rebootMissed:
+			s.ScanAt = s.RebootAt + rebootMissed // a countdown runs, or it is still going down
+		default:
+			s.RebootCheck, missed = false, true
 		}
 	})
+	if h, err := c.Host(hostID); err == nil && missed && !c.planHost(hostID) { // a patch plan reports it itself
+		c.Alert("reboot_failed", "warning", h.Name, "Neustart hat nicht stattgefunden",
+			"Der Neustart war ausgelöst, der Client läuft aber seitdem durch. Vielleicht hat ihn jemand abgebrochen, oder ein Programm hält das Herunterfahren auf.")
+	}
 	if h, err := c.Host(hostID); err == nil && stuck {
 		c.Alert("reboot_failed", "warning", h.Name, "Neustart hat nicht gereicht",
 			"Der Client hat neu gestartet und meldet weiter, dass ein Neustart nötig ist – z. B. weil er mit einem älteren Kernel startet (Boot-Einstellungen prüfen). Erlaubt die Richtlinie Neustarts, startet sie ihn sonst in jedem Wartungsfenster neu.")

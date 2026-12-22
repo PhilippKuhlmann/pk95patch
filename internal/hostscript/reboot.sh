@@ -43,7 +43,7 @@ if ! pk_hooks pre-reboot; then
 	exit 6
 fi
 # for pk_kernel_tried: which kernel ran before this restart, and which one should come up
-if [ -z "$(systemd-detect-virt -c 2>/dev/null | grep -v '^none$')" ]; then
+if [ "$(pk_container)" = none ]; then
 	knew=$(pk_newest_kernel "$(uname -r)")
 	[ -z "$knew" ] || pk_state_put kernel "$(pk_bootid) $(uname -r) $knew"
 fi

@@ -163,6 +163,13 @@ func TestSelfUpdate(t *testing.T) {
 	}
 	a.Cfg = cfg
 	check("good", release(key, "9.9.9", pathGood, good), false, string(good))
+	// the previous version stays for the way back
+	if b, _ := os.ReadFile(oldExeName(exe)); string(b) != "old" {
+		t.Errorf("previous version = %q", b)
+	}
+	if tr := readTrial(exe); tr == nil || tr.Version != "9.9.9" || tr.From != "9.0.0" || tr.Back != 0 {
+		t.Errorf("trial = %+v", tr)
+	}
 }
 
 // While a job runs, its log goes to the server every few seconds.

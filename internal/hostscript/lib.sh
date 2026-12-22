@@ -125,6 +125,16 @@ pk_apt_retry() {
 	return $prc
 }
 
+# pk_container: the kind of container this host is (lxc, docker, podman …) or "none".
+pk_container() {
+	pct=$(systemd-detect-virt -c 2>/dev/null)
+	if [ -z "$pct" ] || [ "$pct" = none ]; then
+		pct=none
+		if grep -qa 'container=lxc' /proc/1/environ 2>/dev/null; then pct=lxc; fi
+	fi
+	echo "$pct"
+}
+
 # pk_newest_kernel RUNNING: the newest installed kernel of the same flavour as the running one
 # (for the reboot check when the distribution has no marker). Flavour: what follows the version,
 # "amd64", "cloud-amd64", "rpi-2712", "pve", on Red Hat "+rt" – a cloud or realtime kernel next to
@@ -349,11 +359,7 @@ pk_facts() {
 	echo "$PM"
 	# container (lxc, docker, podman …) or virtual machine (kvm, vmware …); "none" each when bare
 	sec virt
-	ct=$(systemd-detect-virt -c 2>/dev/null)
-	if [ -z "$ct" ] || [ "$ct" = none ]; then
-		ct=none
-		if grep -qa 'container=lxc' /proc/1/environ 2>/dev/null; then ct=lxc; fi
-	fi
+	ct=$(pk_container)
 	vm=$(systemd-detect-virt -v 2>/dev/null)
 	echo "container=$ct"
 	echo "vm=${vm:-none}"
@@ -375,7 +381,8 @@ pk_reboot() {
 		fi
 		;;
 	esac
-	if [ $need = no ]; then
+	# (a container runs the kernel of its host: one installed inside never starts)
+	if [ $need = no ] && [ "$(pk_container)" = none ]; then
 		newest=$(pk_newest_kernel "$(uname -r)")
 		if [ -n "$newest" ] && [ "$newest" != "$(uname -r)" ]; then
 			# only when the running kernel is older than the newest installed one

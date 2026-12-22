@@ -136,6 +136,10 @@ func TestAgentEndpoints(t *testing.T) {
 	if j, _ := c.St.Job(job.ID); j.Output != "Hole:1 http://deb.debian.org" {
 		t.Errorf("running output = %q", j.Output)
 	}
+	// agents ask this way whether they reach the server (agent.Reach): 404 means yes
+	if w := do(t, s, "POST", "/agent/v1/progress", `{"id":0}`, bearer); w.Code != http.StatusNotFound {
+		t.Errorf("progress of job 0: %d", w.Code)
+	}
 	if w := do(t, s, "POST", "/agent/v1/progress", `{"id":999999,"log":"x"}`, bearer); w.Code != http.StatusNotFound {
 		t.Errorf("progress of an unknown job: %d", w.Code)
 	}

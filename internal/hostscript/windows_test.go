@@ -180,6 +180,13 @@ func TestWindowsReboot(t *testing.T) {
 	if !inv.Scheduled || !strings.Contains(b, "/r /t 900") || !strings.Contains(b, "15 Minute") {
 		t.Errorf("reboot: scheduled %v log %q", inv.Scheduled, b)
 	}
+	// Windows refuses (no right to, a shutdown is planned already): that is no restart
+	for code, want := range map[string]string{"5": "Code 5", "1190": "bereits ein Herunterfahren"} {
+		_ = os.WriteFile(filepath.Join(dir, "shutdown.exit"), []byte(code), 0o644)
+		if inv, _ := runWin(t, dir, model.JobReboot, model.JobParams{Countdown: 60}); inv.Scheduled || !strings.Contains(inv.Error, want) {
+			t.Errorf("shutdown refused with %s: scheduled %v error %q", code, inv.Scheduled, inv.Error)
+		}
+	}
 	if _, err := BuildFor("windows", model.JobRestart, model.JobParams{Units: []string{"x.service"}}); err == nil {
 		t.Error("restart job built for Windows")
 	}

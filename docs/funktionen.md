@@ -24,6 +24,9 @@ Zurück zur [README](../README.md).
   Wartungsfenster oder in einer Sperrzeit, folgt der Neustart im nächsten Fenster. Eine Meldung kommt auch, wenn ein
   Neustart nicht gereicht hat (z. B. startet der Client weiter mit einem älteren Kernel). Automatische Neustarts warten bis zu
   5 Minuten, solange dpkg oder rpm arbeitet, und werden zurückgestellt, wenn Proxmox nicht vollständig antwortet.
+- **Neustart, der nicht kommt:** Lehnt Windows den Neustart ab, schlägt der Auftrag mit dem Grund fehl. Läuft ein Client
+  25 Minuten nach dem ausgelösten Neustart weiter durch, meldet PK95 Patch „Neustart hat nicht stattgefunden“. In Containern
+  zählt ein installierter Kernel nicht: dort läuft immer der Kernel des Hosts.
 - **Lange Installationen:** Nach dem Zeitlimit (Updates 1 Stunde) bricht der Agent einen laufenden Paketmanager nicht ab.
   Der Auftrag läuft weiter und meldet „Dauert länger als 60 Minuten“, sein Ergebnis zählt auch danach. Meldet sich der Agent
   15 Minuten nicht mehr, gilt der Auftrag als fehlgeschlagen, spätestens nach 24 Stunden. Sperren, die nur für einen Lauf
@@ -178,6 +181,10 @@ Zurück zur [README](../README.md).
   wartet, solange ein Auftrag oder ein Proxmox-Patchplan läuft, und ruht in Sperrzeiten für alle Richtlinien. Jede Version
   versucht er nur einmal: Nach einem Fehlschlag geht es von Hand oder mit der nächsten Version weiter. Braucht die regelmäßige
   Suche nach neuen Versionen. Danach aktualisieren sich die Agents wie gewohnt.
+- **Agent-Update auf Probe:** Der Agent behält die bisherige Version, bis die neue den Server erreicht hat und eine Minute
+  läuft. Stürzt die neue dreimal ab, holt er die bisherige zurück, ebenso wenn die neue den Server 30 Minuten lang nicht
+  erreicht, die bisherige aber schon. PK95 Patch meldet es mit dem Grund. Dieselbe Version versucht der Agent nach einem Tag
+  noch einmal, eine neuere sofort. Das gilt für Updates, die ein Agent mit dieser Funktion ausführt.
 - **Anmeldung mit Passkey** (*Einstellungen → Anmeldung*): Fingerabdruck, Gesicht oder Geräte-PIN statt Passwort, auch
   über einen Passwortmanager oder Sicherheitsschlüssel. Hinzufügen braucht das Passwort; Entfernen meldet alle anderen
   Geräte ab; das Passwort bleibt gültig. Voraussetzung: HTTPS mit gültigem Zertifikat und ein Name statt einer
