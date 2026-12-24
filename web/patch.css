@@ -1,0 +1,88 @@
+/* PK95 Patch: only what PK95 Design (web/ui) has no block for. Colours are its variables.
+   Marked "missing block": proposed to PK95 Design; the rules go away once it has the block. */
+
+/* ---------- page ---------- */
+.pa-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--pk-space-3); align-content: start; }
+.pa-page > * { min-width: 0; }
+.pa-page > :empty { display: none; }
+.pa-page > .pk-tabs { justify-self: start; }
+/* tabs with an address of their own (missing block: tabs as links) */
+.pk .pk-tabs a[role="tab"] { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
+.pk-field:has(> .pa-found:empty) { display: none; }
+.mo-foot-left { margin-right: auto; }
+
+/* the name of the installation in the bar gives way; a phone has no room for it */
+.pk-topbar .pa-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-topbar .pa-name[hidden] { display: none; }
+.pk-topbar > div:first-child { flex: 0 1 auto; }
+.pk-topbar > div:last-child { flex: none; }
+.pk-topbar .pk-brand { flex: none; }
+.pa-ind { position: relative; }
+.pa-ind[hidden] { display: none; }
+.pa-ind .pk-count { position: absolute; top: 0; right: 0; }
+@media (max-width: 639px) { .pk-topbar .pa-name { display: none; } }
+
+/* ---------- small helpers ---------- */
+/* names of any length stay inside their box; in tables pk-break--any does it */
+.pk :is(.pk-note, .pk-list, .pk-pagehead, .pk-pad, .pk-panel__title, .pk-dialog__title, .pk-dialog__body, .pa-section, .pk-kv dd) { overflow-wrap: anywhere; }
+.pa-red, .pk .pa-red { color: var(--pk-red-text); }
+.pa-yellow, .pk .pa-yellow { color: var(--pk-yellow-text); }
+.pk b.pa-inline { display: inline; }
+.pa-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pa-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
+.pa-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.pk .pa-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.pa-steps { display: grid; gap: 8px; padding-left: 20px; list-style: decimal; }
+.pa-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.pa-section { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line); }
+.pk-panel--flush .pk-empty { margin: var(--pk-space-4); }
+.pa-time { width: 130px; flex: none; }
+
+/* counts are red by default (missing block: other tones) */
+.pk .pa-count--yellow { background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
+.pk .pa-count--blue { background: var(--pk-blue-bg); color: var(--pk-blue-ink); }
+
+/* ---------- tables ---------- */
+tr:is([data-href], [data-job]) { cursor: pointer; }
+.pk .pk-table td a { color: var(--pk-ink); overflow-wrap: anywhere; }
+.pk .pk-table td a:not(:hover) { text-decoration: none; }
+.pk-table td b { overflow-wrap: anywhere; }
+.pk-table .pk-tag { white-space: normal; overflow-wrap: anywhere; }
+.pk-table .pa-pick { width: 1%; }
+/* a column of text that would give way to its neighbours down to single letters */
+@media (min-width: 1280px) { .pk-table td.pa-wide { min-width: 150px; } }
+
+/* between phone and tablet long states break instead of widening the table */
+@media (min-width: 640px) and (max-width: 799px) { .pk-table .pk-badge { white-space: normal; } }
+
+/* rows under a heading, all with the columns of one table (missing block) */
+.pk-table .pa-group > * { padding-block: 8px; background: var(--pk-track); font-weight: 400; text-align: left; text-transform: none; }
+.pa-group__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.pa-group__row > * { min-width: 0; max-width: 100%; }
+.pa-group__row > .pk-link { text-align: left; white-space: normal; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 639px) {
+  .pk-table--stack tr.pa-group { display: flex; gap: 12px; background: var(--pk-track); }
+  .pk-table--stack tr.pa-group > td { flex: 1; min-width: 0; padding: 0; background: none; }
+  .pk-table--stack tr.pa-group > td.pa-pick { flex: none; width: auto; }
+  /* the checkbox stands beside the name of the card */
+  .pk-table--stack tr:not(.pa-group) > .pa-pick { position: absolute; top: 12px; left: 16px; width: auto; padding: 0; }
+  .pk-table--stack tr:not(.pa-group) > .pa-pick + td { padding-right: 88px; padding-left: 32px; }
+}
+
+/* chosen clients: what can be done with them stays in sight */
+.pa-bulk { position: sticky; top: 72px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 16px; }
+
+/* ---------- log box (missing block) ---------- */
+.pa-log { max-height: 340px; margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-track); color: var(--pk-ink); font: 400 var(--pk-text-small)/1.5 var(--pk-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pa-log--tail { max-height: 260px; }
+
+/* ---------- lists ---------- */
+.pa-clients { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; padding: 0; list-style: none; }
+.pa-clients > li { overflow-wrap: anywhere; }
+.pk-order > li > .pa-grow { flex: 1; min-width: 0; }
+.pk-dialog__body .pk-segments { justify-self: start; }
+.pa-node { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; }
+
+/* checkboxes in a row or in columns (missing block) */
+.pa-days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.pa-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px 16px; max-height: 260px; padding: 12px; overflow-y: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }

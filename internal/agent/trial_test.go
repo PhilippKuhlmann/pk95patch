@@ -85,7 +85,8 @@ func TestTrialWorks(t *testing.T) {
 			t.Error("another update during the trial")
 		}
 		polled()
-		for end := time.Now().Add(5 * time.Second); onTrial(exe) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		// exists, not onTrial: Windows does not delete a file while somebody reads it
+		for end := time.Now().Add(5 * time.Second); exists(trialPath(exe)) && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		}
 		return nil
 	})

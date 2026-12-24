@@ -91,6 +91,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "same-origin")
+	defer recovered(w, r)
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
 		h.Set("Content-Security-Policy", csp)
 	}
@@ -774,36 +775,4 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	s.C.Event("info", "System", "Passwort geändert", body)
 	ok(w)
-}
-
-// ---- static ----
-
-// static serves the web UI; page paths (no dot) get index.html.
-func (s *Server) static() http.Handler {
-	files := http.FileServerFS(s.Web)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") {
-			writeErr(w, http.StatusNotFound, "Unbekannter Pfad.")
-			return
-		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			writeErr(w, http.StatusMethodNotAllowed, "Methode nicht erlaubt.")
-			return
-		}
-		p := strings.TrimPrefix(r.URL.Path, "/")
-		if p == "" || !strings.Contains(p, ".") || strings.HasPrefix(p, "hosts/") || strings.HasPrefix(p, "jobs/") {
-			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/"
-			w.Header().Set("Cache-Control", "no-cache")
-			files.ServeHTTP(w, r2)
-			return
-		}
-		if strings.HasPrefix(p, "fonts/") {
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			w.Header().Set("Cache-Control", "no-cache")
-		}
-		files.ServeHTTP(w, r)
-	})
 }

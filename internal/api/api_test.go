@@ -230,7 +230,7 @@ func TestLoginDrawings(t *testing.T) {
 	_, demo, _ := newDemo(t, Options{})
 	for name, c := range map[string]*core.Core{"normal": plain, "demo": demo} {
 		s := New(c, agentdist.NewCatalog(t.TempDir(), "test"), web.FS, Options{})
-		for _, p := range []string{"/plans/patch.svg", "/plans/patch-dark.svg"} {
+		for _, p := range []string{"/ui/plans/patch.svg", "/ui/plans/patch-dark.svg"} {
 			w := do(t, s, "GET", p, "", nil)
 			if ct := w.Header().Get("Content-Type"); w.Code != http.StatusOK || ct != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg ") {
 				t.Errorf("%s: %s = %d %q", name, p, w.Code, ct)
@@ -265,6 +265,37 @@ func TestPutUpdate(t *testing.T) {
 	}
 	if w := do(t, s, "PUT", "/api/update", `{"auto_install":true,"auto_start":"04:30"}`, nil); w.Code != http.StatusUnauthorized {
 		t.Errorf("without a session: %d", w.Code)
+	}
+}
+
+// Numbers out of range come back with an error at the field; a port that is not sent is 22.
+func TestOutOfRange(t *testing.T) {
+	s, c := newServer(t)
+	for _, x := range []struct {
+		h    http.HandlerFunc
+		body string
+		want []string
+	}{
+		{s.putSettings, `{"scan_interval":9999,"keep_days":1}`, []string{"1 bis 48 Stunden.", "7 bis 3650 Tage."}},
+		{s.putNotify, `{"smtp_port":0}`, []string{`"smtp_port":"Port zwischen 1 und 65535."`}},
+		{s.saveHost, `{"transport":"ssh","address":"192.0.2.10","port":0}`, []string{`"port":"1 bis 65535."`}},
+		{s.testSSH, `{"address":"192.0.2.10","port":70000}`, []string{`"port":"1 bis 65535."`}},
+	} {
+		w := httptest.NewRecorder()
+		x.h(w, httptest.NewRequest("PUT", "/", strings.NewReader(x.body)))
+		for _, want := range x.want {
+			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s = %d %s", x.body, w.Code, w.Body)
+			}
+		}
+	}
+	if set := c.Settings(); set.ScanInterval != 6 || set.KeepDays != 180 {
+		t.Errorf("settings changed: %+v", set)
+	}
+	w := httptest.NewRecorder()
+	s.saveHost(w, httptest.NewRequest("PUT", "/", strings.NewReader(`{"transport":"ssh","address":"bad host;"}`)))
+	if strings.Contains(w.Body.String(), `"port"`) {
+		t.Errorf("without a port: %s", w.Body)
 	}
 }
 

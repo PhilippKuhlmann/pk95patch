@@ -273,4 +273,4 @@ oder bietest du eine geänderte Version über ein Netzwerk an, gehört der Quell
 Mitgelieferte Bibliotheken, Schriften und Daten behalten ihre eigenen Lizenzen.
 
 Schrift: [Space Grotesk](https://github.com/floriankarsten/space-grotesk) (SIL Open Font License,
-[Text](web/fonts/OFL.txt)). CVSS-v4-Tabellen: FIRST (BSD-Lizenz, siehe `internal/vuln/cvss4.go`).
+[Text](web/OFL.txt)). CVSS-v4-Tabellen: FIRST (BSD-Lizenz, siehe `internal/vuln/cvss4.go`).

@@ -474,9 +474,6 @@ func cleanNotify(n, old notify.Settings, errs map[string]string) notify.Settings
 	n.SMTPHost, n.SMTPUser = strings.TrimSpace(n.SMTPHost), strings.TrimSpace(n.SMTPUser)
 	n.MailFrom, n.MailTo = strings.TrimSpace(n.MailFrom), strings.TrimSpace(n.MailTo)
 	n.HookURL, n.TelegramChat = strings.TrimSpace(n.HookURL), strings.TrimSpace(n.TelegramChat)
-	if n.SMTPPort == 0 {
-		n.SMTPPort = 587
-	}
 	if n.SMTPPort < 1 || n.SMTPPort > 65535 {
 		errs["smtp_port"] = "Port zwischen 1 und 65535."
 	}

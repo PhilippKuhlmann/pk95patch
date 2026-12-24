@@ -68,7 +68,7 @@ func (s *Server) hostChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) saveHost(w http.ResponseWriter, r *http.Request) {
-	var h model.Host
+	h := model.Host{Port: 22} // not sent: the usual one
 	if !decode(w, r, &h) {
 		return
 	}
@@ -299,7 +299,7 @@ func (s *Server) bulkReboot(id string, p *model.JobParams) error {
 
 // testSSH tries the connection with the form values (before or after saving).
 func (s *Server) testSSH(w http.ResponseWriter, r *http.Request) {
-	var h model.Host
+	h := model.Host{Port: 22}
 	if !decode(w, r, &h) {
 		return
 	}
@@ -309,8 +309,14 @@ func (s *Server) testSSH(w http.ResponseWriter, r *http.Request) {
 			key = old.HostKey
 		}
 	}
+	errs := map[string]string{}
 	if strings.TrimSpace(h.Address) == "" {
-		fieldErrs(w, map[string]string{"address": "Hostname oder IP-Adresse."})
+		errs["address"] = "Hostname oder IP-Adresse."
+	}
+	if h.Port < 1 || h.Port > 65535 {
+		errs["port"] = "1 bis 65535."
+	}
+	if fieldErrs(w, errs) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)

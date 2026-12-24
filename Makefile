@@ -26,7 +26,7 @@ fmt:
 check: vet
 	GOOS=linux $(GO) vet ./...
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then echo "not gofmt-formatted:"; echo "$$files"; exit 1; fi
-	node --check web/app.js
+	@for f in web/*.js; do node --check "$$f" || exit 1; done
 	@for f in internal/hostscript/*.sh deploy/*.sh; do sh -n "$$f" || exit 1; done
 
 # Known vulnerabilities that the code really reaches, in the modules and in Go itself. The release
