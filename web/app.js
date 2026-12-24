@@ -611,7 +611,14 @@ function setInstance(name) {
   state.instance = name || "";
   const t = qs("[data-inst]");
   if (t) { t.textContent = state.instance; t.hidden = !state.instance; }
-  document.title = state.instance ? `${state.instance} – PK95 Patch` : "PK95 Patch";
+  drawTitle();
+}
+
+// drawTitle names the browser tab: the app first, because a tab cuts off the end, then the page and the
+// name of this instance. Without an argument the page stays the same.
+function drawTitle(page = state.page) {
+  state.page = page;
+  document.title = ["PK95 Patch", page, state.instance].filter(Boolean).join(" - ");
 }
 
 // ---------- top bar indicators (overview polled every 15 s) ----------
@@ -695,6 +702,8 @@ async function render() {
   if (!state.user) { clearTimeout(ovTimer); state.ov = null; state.ovAt = 0; document.body.classList.remove("collapsed"); return state.setup ? setupPage() : loginPage(); }
   if (!qs(".topbar")) shell();
   else qsa(".nav-link").forEach((a) => { if (navOn(a.getAttribute("href"), location.pathname)) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  const here = NAV.find((n) => n.path && (n.path === location.pathname || (n.path !== "/" && location.pathname.startsWith(n.path + "/"))));
+  drawTitle(here ? here.label : "Übersicht");
   const el = qs("#page"), token = pageToken;
   try { await route(location.pathname)(el, token); }
   catch (e) { if (token === pageToken) el.innerHTML = pageHead("Fehler") + callout("red", "Die Seite konnte nicht geladen werden", esc(e.message)); }
@@ -733,6 +742,7 @@ function keepFocus(root, draw) {
 // one that fits the theme, from 1024 px on.
 const PLAN = ["patch", "patch-dark"].map((n) => `<img class="sheet-plan${n === "patch" ? "" : " dark"}" src="/plans/${n}.svg" alt="" loading="lazy" width="760" height="596">`).join("");
 function sheet(title, body, foot) {
+  drawTitle(title);
   return `<div class="sheet-page"><div class="sheet-grid"></div>
     <button class="bar-btn sheet-theme" type="button" data-theme-icon aria-label="Erscheinungsbild wechseln">${icon(isDark() ? "sun" : "moon")}</button>
     <div class="sheet"><div class="sheet-strip"><span>${esc(title)}</span><span>v${esc(state.version)}</span></div>
@@ -2220,6 +2230,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
     };
     const conn = h.transport === "ssh" ? `${esc(h.user)}@${esc(h.address)}:${int(h.port || 22)}${h.sudo ? " (sudo)" : ""}${d.fingerprint ? `<div class="t-sub mono">${esc(d.fingerprint)}</div>` : '<div class="t-sub">Host-Schlüssel wird beim ersten Kontakt gespeichert</div>'}` :
       h.transport === "agent" ? `Agent ${esc(h.agent_version || "")}<div class="t-sub">letzter Kontakt ${esc(fmtAgo(row.last_seen))}</div>` : "Simulierter Client (Demo)";
+    if (token === pageToken) drawTitle(h.name);
     el.innerHTML = pageHead(`${esc(h.name)} ${hostPill(row.state)}`, sub, actions, ["/hosts", "Clients"]) + notes.join("") +
       `<div class="grid host-facts">
         <div class="panel"><table class="kv">
