@@ -484,13 +484,15 @@ function loginPage() {
   mount(sheet("Anmeldung", `<form novalidate>
       ${state.expired ? callout("yellow", "Deine Anmeldung ist abgelaufen", "Nach dem Anmelden geht es auf dieser Seite weiter.") : ""}
       ${formError()}
-      ${state.locked ? callout("", "Demo", `Benutzer <b class="pa-inline">${esc(state.locked.user)}</b>, Passwort <b class="pa-inline">${esc(state.locked.password)}</b>`) : ""}
-      ${field({ name: "username", label: "Benutzername", autocomplete: "username" })}
-      ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password" })}
+      ${state.locked ? `<div class="pk-note" role="note" data-demo-login><div><b>Demo</b>Alle Daten sind Beispieldaten. Die Felder sind schon ausgefüllt.
+        <dl class="pk-note__list"><dt>Benutzer</dt><dd>${esc(state.locked.user)}</dd><dt>Passwort</dt><dd>${esc(state.locked.password)}</dd></dl></div></div>` : ""}
+      ${field({ name: "username", label: "Benutzername", autocomplete: "username", value: state.locked?.user })}
+      ${field({ name: "password", label: "Passwort", type: "password", autocomplete: "current-password", value: state.locked?.password })}
       <button class="pk-btn pk-btn--wide" type="submit">Anmelden</button>
       ${state.passkeys && !passkeyProblem() ? `<div class="pk-or">oder</div><button class="pk-btn pk-btn--plain pk-btn--wide" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>` : ""}</form>`,
   "Updates für Linux- und Windows-Clients überwachen und automatisch installieren, mit Blick auf Sicherheitslücken und Support-Ende."));
   const form = sheetForm(async (v) => signedIn(await POST("/api/login", v), v.username));
+  if (state.locked) qs("[type=submit]", form).focus(); // filled in already: no keyboard on a phone
   const pk = qs("[data-passkey]", form);
   if (pk) pk.onclick = async () => {
     showErrors(form, null);
