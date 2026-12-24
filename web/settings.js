@@ -2,20 +2,7 @@
 "use strict";
 
 // ---------- tabs with their own address ----------
-const linkTabs = (base, tabs, cur, label) => `<div class="pk-tabs" role="tablist" aria-label="${esc(label)}">${tabs.map(([k, l]) => `<a role="tab" href="${base}${k ? "/" + k : ""}" data-go data-tab="${k}" aria-selected="${k === cur}" tabindex="${k === cur ? 0 : -1}">${esc(l)}</a>`).join("")}</div>`;
-// bindLinkTabs: the arrow keys open a tab as well; staying (unsaved input) keeps the tab of the page marked
-function bindLinkTabs(el, cur) {
-  const bar = qs(".pk-tabs", el), all = qsa('[role="tab"]', bar), mark = (t) => all.forEach((x) => { x.setAttribute("aria-selected", String(x === t)); x.tabIndex = x === t ? 0 : -1; });
-  const own = all.find((x) => x.dataset.tab === cur);
-  bar.addEventListener("click", (e) => { if (e.target.closest("a")) setTimeout(() => mark(own)); }); // after the kit has marked the clicked one
-  bar.addEventListener("keydown", (e) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (!step) return;
-    e.preventDefault(); e.stopPropagation();
-    go(all[(all.indexOf(own) + step + all.length) % all.length].getAttribute("href")).then(() => { const now = qs('#page .pk-tabs [aria-selected="true"]'); if (now) now.focus(); });
-  });
-  own.scrollIntoView({ block: "nearest", inline: "center" });
-}
+const linkTabs = (base, tabs, cur, label) => `<nav class="pk-tabbar" aria-label="${esc(label)}">${tabs.map(([k, l, ic]) => `<a href="${base}${k ? "/" + k : ""}" data-go${k === cur ? ' aria-current="page"' : ""}>${icon(ic)}${esc(l)}</a>`).join("")}</nav>`;
 const tabOf = (base, tabs) => {
   const k = location.pathname.slice(base.length).replace(/^\//, "").split("/")[0];
   return (tabs.find((t) => t[0] === k) || tabs[0])[0];
@@ -98,7 +85,7 @@ async function updatePanel(box, alive) {
 }
 
 // ---------- settings ----------
-const SET_TABS = [["", "Allgemein"], ["update", "Aktualisierung"], ["account", "Anmeldung"], ["system", "System"]];
+const SET_TABS = [["", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["account", "Anmeldung", "user"], ["system", "System", "server"]];
 const SET_PAGES = {};
 
 PAGES["/settings"] = async (el, token) => {
@@ -107,7 +94,6 @@ PAGES["/settings"] = async (el, token) => {
   const cur = tabOf("/settings", SET_TABS), r = await GET("/api/settings");
   if (token !== pageToken) return;
   el.innerHTML = pageHead("Einstellungen") + linkTabs("/settings", SET_TABS, cur, "Bereiche der Einstellungen") + `<div class="pk-stack pk-narrow" data-body></div>`;
-  bindLinkTabs(el, cur);
   GET("/api/update").then((u) => { const t = qs('[data-tab="update"]', el); if (t && u.available) t.insertAdjacentHTML("beforeend", ' <span class="pk-count pa-count--yellow" aria-label="Update verfügbar">1</span>'); }).catch(() => {});
   await SET_PAGES[cur](qs("[data-body]", el), r, token);
 };
@@ -193,7 +179,7 @@ SET_PAGES.system = async (box, r) => {
 };
 
 // ---------- notifications ----------
-const NOTIFY_TABS = [["", "Kanäle"], ["events", "Was melden"], ["reports", "Berichte"]];
+const NOTIFY_TABS = [["", "Kanäle", "bell"], ["events", "Was melden", "list"], ["reports", "Berichte", "calendar"]];
 const NOTIFY_PAGES = {};
 const SECRETS = ["smtp_password", "hook_token", "telegram_token"];
 
@@ -202,7 +188,6 @@ PAGES["/notifications"] = async (el, token) => {
   if (token !== pageToken) return;
   el.innerHTML = pageHead("Benachrichtigungen", "Was innerhalb von 30 Sekunden anfällt, kommt als eine Nachricht, nach einem Wartungsfenster also keine Flut.")
     + linkTabs("/notifications", NOTIFY_TABS, cur, "Bereiche der Benachrichtigungen") + `<div class="pk-stack pk-narrow" data-body></div>`;
-  bindLinkTabs(el, cur);
   const n = r.settings.notify || {};
   // every tab saves the whole notification settings: its own fields over the stored ones
   // (empty secrets stay unchanged as long as the destination does)

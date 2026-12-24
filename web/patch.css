@@ -6,22 +6,12 @@
 .pa-page > * { min-width: 0; }
 .pa-page > :empty { display: none; }
 .pa-page > .pk-tabs { justify-self: start; }
-/* tabs with an address of their own (missing block: tabs as links) */
-.pk .pk-tabs a[role="tab"] { display: inline-flex; align-items: center; justify-content: center; gap: 6px; text-decoration: none; }
 .pk-field:has(> .pa-found:empty) { display: none; }
 .mo-foot-left { margin-right: auto; }
 
-/* the name of the installation in the bar gives way; a phone has no room for it */
-.pk-topbar .pa-name { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.pk-topbar .pa-name[hidden] { display: none; }
-.pk-topbar > div:first-child { flex: 0 1 auto; }
-.pk-topbar > div:last-child { flex: none; }
-/* next to it only that name is cut off; on a phone the brand gives way to the icons */
-@media (min-width: 640px) { .pk-topbar .pk-brand { flex: none; } }
 .pa-ind { position: relative; }
 .pa-ind[hidden] { display: none; }
 .pa-ind .pk-count { position: absolute; top: 0; right: 0; }
-@media (max-width: 639px) { .pk-topbar .pa-name { display: none; } }
 
 /* ---------- small helpers ---------- */
 /* names of any length stay inside their box; in tables pk-break--any does it */
@@ -45,8 +35,7 @@
 
 /* ---------- tables ---------- */
 tr:is([data-href], [data-job]) { cursor: pointer; }
-.pk .pk-table td a { color: var(--pk-ink); overflow-wrap: anywhere; }
-.pk .pk-table td a:not(:hover) { text-decoration: none; }
+.pk-table td a:not([class]) { overflow-wrap: anywhere; } /* links with a class are buttons, they keep their own look */
 .pk-table td b { overflow-wrap: anywhere; }
 .pk-table .pk-tag { white-space: normal; overflow-wrap: anywhere; }
 .pk-table .pa-pick { width: 1%; }

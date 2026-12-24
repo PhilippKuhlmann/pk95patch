@@ -200,7 +200,7 @@ function shell() {
       <div>
         <button class="pk-iconbtn pk-iconbtn--bar" type="button" data-pk-menu aria-label="Menü" aria-expanded="${open}">${icon("menu")}</button>
         <a class="pk-brand" href="/" data-go><img src="/ui/logos/patch.svg" alt=""><span>PK95 Patch</span></a>
-        <span class="pk-tag pa-name" data-inst${state.instance ? "" : " hidden"}>${esc(state.instance)}</span>
+        <span class="pk-tag pk-instance" data-inst${state.instance ? "" : " hidden"}>${esc(state.instance)}</span>
         ${state.demo ? `<span class="pk-tag pk-only-large" data-pk-tip="${state.locked ? "Beispieldaten" : "Simulierte Clients (PK95PATCH_DEMO=1)"}">Demo</span>` : ""}
       </div>
       <div>

@@ -176,8 +176,8 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   figures, each a link), "Offene Punkte" – one line per client with the badge of the first entry of `OPEN` that fits
   (`openRank`), filter `OPEN_FILTERS` –, then planned installations, last jobs and events. `updClass` = what a client has
   to install. `/api/overview` carries the events of the last 24 hours.
-- Important packages (`PAGES["/software"]`): one line per program; a chosen one (`?sw=`) shows its versions by support state
-  (`versions`) and the installations with package and origin (`swPkgs`, `swOrigin`). "aktuell" only when apt holds nothing back: `SoftwareEntry.Kept`/`Holds` → `swUpdate` "zurückgehalten".
+- Important packages (`PAGES["/software"]`): one card per program in groups (`SWCAT`) with a bar of its versions by support
+  state (`versionBar`); a chosen one (`?sw=`) shows them large with a legend and filters the installations with package and origin (`swPkgs`, `swOrigin`). "aktuell" only when apt holds nothing back: `SoftwareEntry.Kept`/`Holds` → `swUpdate` "zurückgehalten".
 - Package history (`internal/core/pkglog.go`, table `pkg_events`, `/api/hosts/{id}/changes`): scans and upgrades report `@@pkglog`
   (`pk_pkglog`: dpkg.log + apt/history.log, rpm INSTALLTIME; `Pk-PkgLog`: Windows Update history) from `JobParams.Since` on, the
   first time up to 400 days back. "PK95 Patch" is decided by the server only (`madeBy`: time inside one of its jobs and our apt
