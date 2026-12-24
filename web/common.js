@@ -438,7 +438,7 @@ function hostDialog(h, groups, publicKey, done) {
     extraButtons: ssh ? `<button class="pk-btn pk-btn--plain" type="button" data-try>${icon("terminal")} Verbindung testen</button>`
       : !isNew && h.transport === "agent" ? `<button class="pk-btn pk-btn--plain" type="button" data-agentreset>${icon("key")} Agent-Zugang zurücksetzen</button>` : "",
     submit: async (v) => {
-      const body = { ...h, ...v, port: Number(v.port) || 22, transport: h.transport };
+      const body = { ...h, ...v, transport: h.transport };
       const r = isNew ? await POST("/api/hosts", body) : await PUT(`/api/hosts/${enc(h.id)}`, body);
       toast(isNew ? "Client hinzugefügt, die erste Prüfung läuft." : "Gespeichert.");
       if (done) setTimeout(() => done(r)); // after the dialog has closed: done may open another page
@@ -452,8 +452,11 @@ function hostDialog(h, groups, publicKey, done) {
       };
       const t = qs("[data-try]", dlg);
       if (t) t.onclick = () => run(t, async () => {
-        const v = formValues(qs("form", dlg)), box = qs("[data-test]", dlg);
-        const r = await POST("/api/test/ssh", { id: h.id || "", address: v.address, port: Number(v.port) || 22, user: v.user, sudo: v.sudo });
+        const form = qs("form", dlg), v = formValues(form), box = qs("[data-test]", dlg);
+        showErrors(form, null);
+        let r;
+        try { r = await POST("/api/test/ssh", { id: h.id || "", address: v.address, port: v.port, user: v.user, sudo: v.sudo }); }
+        catch (err) { if (!err.fields) throw err; showErrors(form, err); return; }
         box.hidden = false;
         box.innerHTML = r.ok ? callout("green", "Verbindung in Ordnung", `${esc(r.system || "")}${r.fingerprint ? `<br>Host-Schlüssel ${esc(r.fingerprint)}` : ""}`)
           : callout("red", "Verbindung fehlgeschlagen", esc(r.error || "Unbekannter Fehler"));

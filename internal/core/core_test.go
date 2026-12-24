@@ -536,7 +536,7 @@ func TestSSHHostValidation(t *testing.T) {
 	if errs["transport"] == "" {
 		t.Error("agent host created by hand")
 	}
-	h, errs, _ := c.SaveHost(model.Host{Transport: model.TransportSSH, Address: "10.0.0.5", User: "admin", Sudo: true})
+	h, errs, _ := c.SaveHost(model.Host{Transport: model.TransportSSH, Address: "10.0.0.5", Port: 22, User: "admin", Sudo: true})
 	if len(errs) > 0 || h.Port != 22 || h.Name != "10.0.0.5" || h.GroupID != core.DefaultGroupID {
 		t.Errorf("host = %+v %v", h, errs)
 	}
@@ -567,7 +567,7 @@ func TestNotifications(t *testing.T) {
 	if errs["hook_url"] == "" {
 		t.Errorf("errs = %v", errs)
 	}
-	n := core.NotifySettings{Settings: notify.Settings{HookEnabled: true, HookKind: "json", HookURL: hook.URL, HookToken: "geheim"},
+	n := core.NotifySettings{Settings: notify.Settings{HookEnabled: true, HookKind: "json", HookURL: hook.URL, HookToken: "geheim", SMTPPort: 587},
 		Kinds: map[string]bool{"upgrade_ok": true}, Digest: "daily", DigestHour: 7}
 	if errs, err := c.SaveNotify(n); err != nil || len(errs) > 0 {
 		t.Fatalf("save: %v %v", errs, err)

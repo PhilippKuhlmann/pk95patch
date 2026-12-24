@@ -76,7 +76,7 @@ function groupDialog(g, hosts, done, groups = []) {
         if (own && !ds.length) throw Object.assign(new Error(text), { fields: { [`${k}_days`]: text } });
         Object.assign(lanes, { [`${k}_own`]: own, [`${k}_days`]: own && ds.length < 7 ? ds : [], [`${k}_start`]: own ? v[`${k}_start`] : "", [`${k}_duration`]: own ? Number(v[`${k}_duration`]) : 0 });
       }
-      const body = { ...g, name: v.name, mode: v.mode, days: days.length === 7 ? [] : days, start: v.start, duration: Number(v.duration), reboot: v.reboot, reboot_pve: !!v.reboot_pve, restart_services: !!v.restart_services, full_upgrade: v.full_upgrade || "", docker: v.docker || "", apps: v.apps || "", ...lanes, winget: v.winget || "", drivers: !!v.drivers, delay: Number(v.delay), after: v.after || "", after_days: v.after ? Number(v.after_days) || 3 : 0, exclude: String(v.exclude).split(/[\s,]+/).filter(Boolean), notes: v.notes };
+      const body = { ...g, name: v.name, mode: v.mode, days: days.length === 7 ? [] : days, start: v.start, duration: Number(v.duration), reboot: v.reboot, reboot_pve: !!v.reboot_pve, restart_services: !!v.restart_services, full_upgrade: v.full_upgrade || "", docker: v.docker || "", apps: v.apps || "", ...lanes, winget: v.winget || "", drivers: !!v.drivers, delay: Number(v.delay), after: v.after || "", after_days: v.after ? Number(v.after_days) : 0, exclude: String(v.exclude).split(/[\s,]+/).filter(Boolean), notes: v.notes };
       const now = isNew ? await POST("/api/groups", body) : await PUT(`/api/groups/${enc(g.id)}`, body);
       if (hostBoxes) {
         const chosen = qsa("[data-member]", dlg).filter((c) => c.checked).map((c) => c.dataset.member), removed = [...members].filter((id) => !chosen.includes(id));

@@ -229,14 +229,17 @@ func NewID() string {
 	return hex.EncodeToString(b)
 }
 
+// normSettings repairs what an old or damaged database holds. What somebody enters is never
+// replaced silently: SaveSettings, SaveNotify, SaveGroup and SaveHost refuse it.
 func normSettings(s Settings) Settings {
-	s.Instance = strings.TrimSpace(s.Instance)
-	s.PublicURL = strings.TrimRight(strings.TrimSpace(s.PublicURL), "/")
 	if s.ScanInterval < 1 || s.ScanInterval > 48 {
 		s.ScanInterval = 6
 	}
 	if s.KeepDays < 7 || s.KeepDays > 3650 {
 		s.KeepDays = 180
+	}
+	if s.Notify.SMTPPort < 1 || s.Notify.SMTPPort > 65535 {
+		s.Notify.SMTPPort = 587
 	}
 	return s
 }
@@ -251,9 +254,16 @@ func (c *Core) Settings() Settings {
 // SaveSettings validates and stores the settings (the enrollment key is kept).
 func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	errs := map[string]string{}
-	s = normSettings(s)
+	s.Instance = strings.TrimSpace(s.Instance)
+	s.PublicURL = strings.TrimRight(strings.TrimSpace(s.PublicURL), "/")
 	if len([]rune(s.Instance)) > 80 {
 		errs["instance"] = "Höchstens 80 Zeichen."
+	}
+	if s.ScanInterval < 1 || s.ScanInterval > 48 {
+		errs["scan_interval"] = "1 bis 48 Stunden."
+	}
+	if s.KeepDays < 7 || s.KeepDays > 3650 {
+		errs["keep_days"] = "7 bis 3650 Tage."
 	}
 	if s.PublicURL != "" && !regexp.MustCompile(`^https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?(/[^\s]*)?$`).MatchString(s.PublicURL) {
 		errs["public_url"] = "Bitte eine URL wie https://patch.example.de:8445 angeben."
@@ -382,11 +392,16 @@ func (c *Core) SaveGroup(g model.Group) (model.Group, map[string]string, error) 
 	if g.Duration < 15 || g.Duration > 720 {
 		errs["duration"] = "15 bis 720 Minuten."
 	}
+	if !validDays(g.Days) {
+		errs["days"] = "Ungültiger Wochentag."
+	}
 	g.Days = normDays(g.Days)
 	switch g.Reboot {
 	case model.RebootNever, model.RebootNeeded:
-	default:
+	case "":
 		g.Reboot = model.RebootNever
+	default:
+		errs["reboot"] = "Ungültige Auswahl."
 	}
 	ex := []string{}
 	for _, e := range g.Exclude {
@@ -460,6 +475,9 @@ func (c *Core) SaveGroup(g model.Group) (model.Group, map[string]string, error) 
 		if *dur < 15 || *dur > 720 {
 			errs[l.kind+"_duration"] = "15 bis 720 Minuten."
 		}
+		if !validDays(*days) {
+			errs[l.kind+"_days"] = "Ungültiger Wochentag."
+		}
 		*days = normDays(*days)
 	}
 	switch g.FullUpgrade {
@@ -485,6 +503,11 @@ func (c *Core) SaveGroup(g model.Group) (model.Group, map[string]string, error) 
 		g.Builtin = old.Builtin
 	}
 	return g, nil, c.St.Put(kindGroup, g.ID, g)
+}
+
+// validDays: 0 (Sunday) to 6. Dropping another number could leave no day, and that means daily.
+func validDays(days []int) bool {
+	return !slices.ContainsFunc(days, func(d int) bool { return d < 0 || d > 6 })
 }
 
 // normDays: valid weekdays, sorted, without duplicates; all seven = empty (every day).
@@ -620,9 +643,6 @@ func (c *Core) SaveHost(h model.Host) (model.Host, map[string]string, error) {
 	if h.Transport == model.TransportSSH {
 		if h.Address == "" || len(h.Address) > 253 || !hostRe.MatchString(h.Address) {
 			errs["address"] = "Hostname oder IP-Adresse."
-		}
-		if h.Port == 0 {
-			h.Port = 22
 		}
 		if h.Port < 1 || h.Port > 65535 {
 			errs["port"] = "1 bis 65535."

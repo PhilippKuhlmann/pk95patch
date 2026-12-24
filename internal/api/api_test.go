@@ -268,6 +268,37 @@ func TestPutUpdate(t *testing.T) {
 	}
 }
 
+// Numbers out of range come back with an error at the field; a port that is not sent is 22.
+func TestOutOfRange(t *testing.T) {
+	s, c := newServer(t)
+	for _, x := range []struct {
+		h    http.HandlerFunc
+		body string
+		want []string
+	}{
+		{s.putSettings, `{"scan_interval":9999,"keep_days":1}`, []string{"1 bis 48 Stunden.", "7 bis 3650 Tage."}},
+		{s.putNotify, `{"smtp_port":0}`, []string{`"smtp_port":"Port zwischen 1 und 65535."`}},
+		{s.saveHost, `{"transport":"ssh","address":"192.0.2.10","port":0}`, []string{`"port":"1 bis 65535."`}},
+		{s.testSSH, `{"address":"192.0.2.10","port":70000}`, []string{`"port":"1 bis 65535."`}},
+	} {
+		w := httptest.NewRecorder()
+		x.h(w, httptest.NewRequest("PUT", "/", strings.NewReader(x.body)))
+		for _, want := range x.want {
+			if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), want) {
+				t.Errorf("%s = %d %s", x.body, w.Code, w.Body)
+			}
+		}
+	}
+	if set := c.Settings(); set.ScanInterval != 6 || set.KeepDays != 180 {
+		t.Errorf("settings changed: %+v", set)
+	}
+	w := httptest.NewRecorder()
+	s.saveHost(w, httptest.NewRequest("PUT", "/", strings.NewReader(`{"transport":"ssh","address":"bad host;"}`)))
+	if strings.Contains(w.Body.String(), `"port"`) {
+		t.Errorf("without a port: %s", w.Body)
+	}
+}
+
 func TestAgentUpdateOffer(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := store.Open(filepath.Join(dir, "t.db"))

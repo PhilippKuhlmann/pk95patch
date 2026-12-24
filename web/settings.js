@@ -216,7 +216,7 @@ NOTIFY_PAGES[""] = (box, r, n, save) => {
     ${group("E-Mail", [
     { name: "mail_enabled", label: "Per E-Mail", type: "checkbox", value: n.mail_enabled, wide: true },
     { name: "smtp_host", label: "SMTP-Server", value: n.smtp_host, mono: true, placeholder: "smtp.example.de" },
-    { name: "smtp_port", label: "Port", type: "number", value: n.smtp_port || 587 },
+    { name: "smtp_port", label: "Port", type: "number", value: n.smtp_port || 587, min: 1, max: 65535 },
     { name: "smtp_security", label: "Verschlüsselung", type: "select", value: n.smtp_security || "starttls", options: [["starttls", "STARTTLS (587)"], ["tls", "TLS (465)"], ["none", "keine"]] },
     { name: "smtp_user", label: "Benutzer", value: n.smtp_user },
     { name: "smtp_password", label: "Passwort", type: "password", placeholder: has.smtp_password ? "unverändert" : "", autocomplete: "new-password" },
@@ -235,7 +235,7 @@ NOTIFY_PAGES[""] = (box, r, n, save) => {
     { name: "hook_url", label: "URL", value: n.hook_url, mono: true, placeholder: "https://ntfy.sh/mein-thema", wide: true }])}
     <div class="pk-panel pk-savebar"><span class="pk-muted">Die Testnachricht prüft die Eingaben, ohne zu speichern.</span><div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-ntest>Testnachricht senden</button><button class="pk-btn" type="submit">Speichern</button></div></div></form>`;
   const nf = qs("form", box), inp = (k) => qs(`[name="${k}"]`, nf);
-  const values = () => { const v = formValues(nf); delete v.tg_pick; delete v.telegram_found; v.smtp_port = Number(v.smtp_port) || 587; return v; };
+  const values = () => { const v = formValues(nf); delete v.tg_pick; delete v.telegram_found; return v; };
   formSubmit(nf, async () => {
     await save(values());
     // a saved secret is not kept in the page: empty again means "unchanged"

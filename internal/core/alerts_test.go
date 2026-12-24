@@ -63,7 +63,7 @@ func alertCore(t *testing.T, dir string, clock *time.Time) *core.Core {
 
 func hookTo(t *testing.T, c *core.Core, url string, f func(*core.NotifySettings)) {
 	t.Helper()
-	n := core.NotifySettings{Settings: notify.Settings{HookEnabled: true, HookKind: "json", HookURL: url}}
+	n := core.NotifySettings{Settings: notify.Settings{HookEnabled: true, HookKind: "json", HookURL: url, SMTPPort: 587}}
 	f(&n)
 	if errs, err := c.SaveNotify(n); err != nil || len(errs) > 0 {
 		t.Fatalf("save: %v %v", errs, err)
