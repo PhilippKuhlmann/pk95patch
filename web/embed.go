@@ -3,7 +3,8 @@ package web
 
 import "embed"
 
-// FS contains index.html, app.js, style.css, theme.js, the logo, the fonts and the drawings of the login page.
+// FS contains the web UI: ui is an unchanged copy of the PK95 Design package, OFL.txt the licence of
+// its font, helpers.js is shared with PK95 Monitoring, everything else is ours.
 //
-//go:embed index.html app.js style.css theme.js logo.svg fonts plans
+//go:embed index.html helpers.js app.js common.js overview.js hosts.js host.js software.js activity.js proxmox.js policies.js settings.js patch.css OFL.txt ui
 var FS embed.FS

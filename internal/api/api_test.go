@@ -230,7 +230,7 @@ func TestLoginDrawings(t *testing.T) {
 	_, demo, _ := newDemo(t, Options{})
 	for name, c := range map[string]*core.Core{"normal": plain, "demo": demo} {
 		s := New(c, agentdist.NewCatalog(t.TempDir(), "test"), web.FS, Options{})
-		for _, p := range []string{"/plans/patch.svg", "/plans/patch-dark.svg"} {
+		for _, p := range []string{"/ui/plans/patch.svg", "/ui/plans/patch-dark.svg"} {
 			w := do(t, s, "GET", p, "", nil)
 			if ct := w.Header().Get("Content-Type"); w.Code != http.StatusOK || ct != "image/svg+xml" || !strings.HasPrefix(w.Body.String(), "<svg ") {
 				t.Errorf("%s: %s = %d %q", name, p, w.Code, ct)

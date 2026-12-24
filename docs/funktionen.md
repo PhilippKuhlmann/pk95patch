@@ -43,7 +43,7 @@ Zurück zur [README](../README.md).
   Entfernungen laut Vorschau* (höchstens 10, keine ausgeschlossenen). Ein Update, das eine Entfernung bräuchte,
   blockiert nie die anderen: Es wird zurückgestellt, der Rest installiert.
   Hält eine Paketsperre (`apt-mark hold`) Updates zurück, sagt der Hinweis das; die Sperre lässt sich auf der
-  Client-Seite aufheben („Sperre aufheben…“, danach wird neu geprüft).
+  Client-Seite aufheben („Sperre aufheben“, danach wird neu geprüft).
 - **Dienste neu starten:** Die Prüfung findet Dienste, die noch ersetzte Bibliotheken oder Programme nutzen
   (`/proc/*/maps` „(deleted)“ → systemd-Unit), z. B. nginx und PHP-FPM nach einem OpenSSL-Update. Neustart per Klick,
   nach einer Installation von Hand oder per Richtlinie. Geschützt und nie neu gestartet: dbus, Anmeldung, Netzwerk,
@@ -200,6 +200,10 @@ Zurück zur [README](../README.md).
 - **Sammelaktionen** treffen nur Clients, die der aktuelle Filter zeigt; der Dialog nennt sie beim Namen. Beim
   Sammelneustart überspringt PK95 Patch Proxmox-Knoten, die gerade nicht neu starten dürfen, und nennt den Grund. Eine
   fehlgeschlagene Prüfung zählt unter „Fehler“, auch wenn Sicherheitsupdates offen sind.
+- **Oberfläche** im PK95 Design, hell und dunkel, auch auf dem Handy (Tabellen werden zu Karten). Gelb heißt: Update offen
+  oder Neustart nötig; Rot: Fehler, kritisch, ohne Support oder Löschen; Blau: läuft gerade. Dialoge schließen nur über
+  *Abbrechen* oder das X, ungespeicherte Eingaben gehen nie ohne Rückfrage verloren. Bricht die Verbindung ab oder läuft
+  die Anmeldung ab, bleibt Eingetipptes stehen. Unbekannte Adressen und andere Fehler haben eigene Seiten.
 - **Paketsuche** über alle Clients (z. B. `xz-utils`, `log4j`), **Aufträge** mit Protokoll und geänderten Paketen,
   **Ereignisse**.
 - **Öffentliche Demo** (`PK95_DEMO=1`): erfundene Clients mit gefülltem Verlauf, nur zum Ansehen. Die Zugangsdaten stehen auf
