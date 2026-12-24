@@ -2,8 +2,8 @@
 
 Update management for Linux servers (apt, dnf/yum): monitor updates, install them by policy (maintenance
 windows), and show important software (PHP, MySQL, Nginx, Apache, …) with vulnerabilities (OSV.dev) and end of
-life (endoflife.date). Single Go binary, SQLite, embedded vanilla-JS SPA in the PK95 Core design (same as
-`~/code/pk95monitoring`). Hosts are reached by the agent (`cmd/pk95patch-agent`, HTTPS long poll) or over SSH.
+life (endoflife.date). Single Go binary, SQLite, embedded vanilla-JS SPA in the PK95 Design
+(`~/code/pk95design`). Hosts are reached by the agent (`cmd/pk95patch-agent`, HTTPS long poll) or over SSH.
 Installation and env: `README.md`; every feature with its rules: `docs/funktionen.md` (keep both current). Shared types: `internal/model` (read it first – it is the contract).
 
 - Run tests: `go test -race ./...`; all static checks: `make check` (vet incl. GOOS=linux, gofmt, `node --check`, `sh -n`).
@@ -35,7 +35,8 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 | `internal/selfupdate`, `cmd/pk95patch-release` | signed releases, root update helper, `pk95patch install` (`bootstrap.go`); signing tool |
 | `deploy/` | `install.sh` (release asset), `e2e.sh` (install, update, rollback with real systemd; CI only, throwaway machine) |
 | `internal/fake` | demo runner (simulated Debian/Ubuntu/Rocky/Proxmox hosts producing real script output) |
-| `web/` | SPA: `app.js`, `style.css` (PK95 Patch additions at the end), `theme.js`, `logo.svg`, `fonts/`, `plans/` (login drawing, copied unchanged from PK95Core `ui-kit/dist/plans`) |
+| `web/` | SPA without a build step: `helpers.js`, `app.js` (API, sign-in, frame, routing), `common.js` (labels, client and job dialogs), one file per topic (`overview`, `hosts`, `host`, `software`, `activity`, `proxmox`, `policies`, `settings`), `patch.css` (own rules) |
+| `web/ui/` | PK95 Design package: tokens, components, icons, fonts, logo, login drawings. Unchanged copy of `~/code/pk95design/ui` (only this app's logo and drawings) – never edit it here |
 
 ## Rules
 
@@ -54,9 +55,14 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 - apt upgrades: `install --only-upgrade <list>` with `--force-confdef --force-confold`, never `dist-upgrade`/autoremove.
 - OSV: the kernel is not queried (>1000 records per version). Distribution packages follow the OS release's
   support (`vuln.ViaDistro`); only vendor packages (`vuln.IsVendor`) and products (Proxmox) use upstream EOL.
-- Copied from PK95 Monitoring, keep in sync: `web/style.css` (up to the "PK95 Patch additions" banner), the first
-  part of `web/app.js` (icons, helpers, API, toasts, dialogs, forms – up to the "PK95 Patch" banner),
-  `internal/api/password.go`, `internal/app/cert.go`, session/setup code in `internal/api/api.go`.
+- Shared with PK95 Monitoring, keep in sync: `web/helpers.js` (formatting, blocks, dialogs, forms; nothing in it may know
+  this app), `internal/api/password.go`, `internal/app/cert.go`, session/setup code in `internal/api/api.go`.
+- UI: classes `pk-*` come from PK95 Design, own ones are `pa-*`/`mo-*` with a rule in `web/patch.css`; colours only as
+  `var(--pk-…)`. A missing block goes into PK95 Design first, then here. `web/design_test.go` checks classes and colours and that
+  `index.html` loads every file with `?v=0` (`pages.go` puts in the hash). A new file also belongs into `web/embed.go`, a
+  new page into `PAGES`/`NAV` (`app.js`) and `pagePath` (`internal/api/pages.go`). Live refreshes draw through `redraw`/`every`.
+- Input out of range is refused with an error at its field (`Save…` returns the errors, `fieldErrs` → 422), never replaced
+  silently; defaults only repair what an old or damaged database holds (`normSettings`).
 - Proxmox: `pk_pve` reports product/cluster/quorum/guests; mode "all" on Proxmox is a guarded `dist-upgrade`
   (refused when it would remove Proxmox packages). Reboots of PVE nodes go through `core.RebootHold`
   (`internal/core/proxmox.go`): policy opt-in `reboot_pve` (PVE and PBS), no guests, no running Proxmox tasks
@@ -121,7 +127,7 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   (`policyRun`) only for each policy's next unfrozen window, later ones `-1`. Sites: `Host.Site` (free text, ≤80),
   `SetSite` (bulk), `Sites()`; report per site via `ReportData(…, site)` / `ReportPDF(month, site)` (`overviewOf` =
   Overview of some rows). Clients list (`hostLine`, `groupHead`, `groupHosts`): one line per client, sort `HSORT`,
-  groups `GROUPBY` (site, policy, state, OS) with a health bar; grouped by site by default only with ≥ 2 sites.
+  groups `GROUPBY` (site, policy, state, OS) with badges for what is open; grouped by site by default only with ≥ 2 sites.
 - Hooks: `pk_hooks`/`pk_hooklist` (lib.sh), `Pk-Hooks`/`Pk-HookList` (win/lib.ps1); dirs `/etc/pk95patch/hooks/<phase>.d`,
   phases pre-upgrade/post-upgrade/pre-reboot; owner root + no g/o write (Windows: ACL only SYSTEM/Admins); pre failure →
   exit 6 with `@@error`; section `@@hooks` "phase\tname\tstate" (ready, unsafe, exit code). `saveInventory` keeps
@@ -166,12 +172,12 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   for the same destination (`cleanNotify`); Telegram chats need the page's code (`TelegramChatsWith`). The registry
   guard checks resolved addresses behind a proxy too. PVE plan facts: node lists must agree, online/QDevice = all
   members. The HTTP redirect port never serves the app. CI actions and base images are pinned by digest.
-- Dashboard (`PAGES["/"]`, `outlookRow`, `OPEN_PARTS`, `updClass`): built like PK95 Monitoring's – badges (`.sbadge`, filter the
-  table), small fields (`.otile`), tables `.dash-tab.pt-tab` with common column widths. A client stands once in "Offene
-  Punkte", in the first part that fits. The CSS section "dashboard" is a copy; own rules (`.pt-tab`, `.sbadge.info`,
-  `.outlook.four`) are at the end of `style.css`. `/api/overview` carries the events of the last 24 hours.
-- Important packages (`PAGES["/software"]`): a chosen program is split into blocks per version and source package (`blocks`,
-  `swPkgs`, `swOrigin`). "aktuell" only when apt holds nothing back: `SoftwareEntry.Kept`/`Holds` → `swUpdate` "zurückgehalten".
+- Overview (`PAGES["/"]` in `web/overview.js`): `openNotice` (the worst thing with the way to its fix), `openTiles` (key
+  figures, each a link), "Offene Punkte" – one line per client with the badge of the first entry of `OPEN` that fits
+  (`openRank`), filter `OPEN_FILTERS` –, then planned installations, last jobs and events. `updClass` = what a client has
+  to install. `/api/overview` carries the events of the last 24 hours.
+- Important packages (`PAGES["/software"]`): one line per program; a chosen one (`?sw=`) shows its versions by support state
+  (`versions`) and the installations with package and origin (`swPkgs`, `swOrigin`). "aktuell" only when apt holds nothing back: `SoftwareEntry.Kept`/`Holds` → `swUpdate` "zurückgehalten".
 - Package history (`internal/core/pkglog.go`, table `pkg_events`, `/api/hosts/{id}/changes`): scans and upgrades report `@@pkglog`
   (`pk_pkglog`: dpkg.log + apt/history.log, rpm INSTALLTIME; `Pk-PkgLog`: Windows Update history) from `JobParams.Since` on, the
   first time up to 400 days back. "PK95 Patch" is decided by the server only (`madeBy`: time inside one of its jobs and our apt
