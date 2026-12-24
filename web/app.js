@@ -492,6 +492,7 @@ function loginPage() {
       ${state.passkeys && !passkeyProblem() ? `<div class="pk-or">oder</div><button class="pk-btn pk-btn--plain pk-btn--wide" type="button" data-passkey>${icon("key")} Mit Passkey anmelden</button>` : ""}</form>`,
   "Updates für Linux- und Windows-Clients überwachen und automatisch installieren, mit Blick auf Sicherheitslücken und Support-Ende."));
   const form = sheetForm(async (v) => signedIn(await POST("/api/login", v), v.username));
+  if (state.locked) qs("[type=submit]", form).focus(); // filled in already: no keyboard on a phone
   const pk = qs("[data-passkey]", form);
   if (pk) pk.onclick = async () => {
     showErrors(form, null);
