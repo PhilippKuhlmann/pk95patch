@@ -16,7 +16,8 @@
 .pk-topbar .pa-name[hidden] { display: none; }
 .pk-topbar > div:first-child { flex: 0 1 auto; }
 .pk-topbar > div:last-child { flex: none; }
-.pk-topbar .pk-brand { flex: none; }
+/* next to it only that name is cut off; on a phone the brand gives way to the icons */
+@media (min-width: 640px) { .pk-topbar .pk-brand { flex: none; } }
 .pa-ind { position: relative; }
 .pa-ind[hidden] { display: none; }
 .pa-ind .pk-count { position: absolute; top: 0; right: 0; }
