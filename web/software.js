@@ -185,7 +185,7 @@ PAGES["/software"] = async (el, token) => {
   const row = (e) => {
     const tab = e.path || e.id === "aio" ? "apps" : "software";
     return `<tr data-href="${esc(hostHref(e.host_id, tab))}"><td class="pk-break--any"><span class="pk-clamp pk-clamp--1 pa-full" data-pk-tip="${esc(e.host)}">${hostLink(e.host_id, e.host, tab)}</span>${line([osShort({ os: e.host_os }), e.path].filter(Boolean).join(" · "), "pa-full")}</td>
-      ${sw ? "" : `<td data-label="Programm" class="pk-break--any"><a class="pk-clamp pa-full" href="/software?sw=${enc(e.id)}" data-go>${esc(e.name)}</a></td>`}
+      ${sw ? "" : `<td data-label="Programm" class="pk-break--any"><a class="pk-clamp pa-full" href="/software?sw=${enc(e.id)}" data-go data-pk-tip="${esc(e.name)}">${esc(e.name)}</a></td>`}
       <td data-label="Version" class="pk-mono pk-break--any" data-pk-tip="Paket: ${esc(e.version)}${(e.packages || []).length ? ` (${esc(e.packages.join(", "))})` : ""}"><span class="pk-clamp pk-clamp--1 pa-full">${esc(swVersion(e))}</span>${sw ? line([swPkgs(e), swOrigin(e)].filter(Boolean).join(" · "), "pa-full") : ""}</td>
       <td data-label="Update" class="pk-break--any" data-value="${e.security ? 0 : e.upgrade ? 1 : (e.kept || []).length ? 2 : 3}">${swUpdate(e, e.kept, e.holds)}</td>
       <td data-label="Support" data-value="${9 - SWSUP[swSup(e)][0]}">${eolPill(e.eol)}${eolSub(e.eol)}</td>
