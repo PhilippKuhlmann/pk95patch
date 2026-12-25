@@ -422,8 +422,10 @@ textarea.pk-input { display: block; min-height: 84px; max-height: 50dvh; resize:
 .pk-bar--yellow > span { background: var(--pk-yellow); }
 .pk-bar--red > span { background: var(--pk-red); }
 /* Geteilt: mehrere Anteile in einem Balken. Die Lücke trennt Grün von Rot (Rot-Grün-Schwäche). */
-.pk-bar--split { display: flex; gap: 2px; }
-.pk-bar--split > span { flex: none; min-width: 2px; border-radius: 0; background: var(--pk-series, var(--pk-blue)); }
+.pk-bar--split { display: flex; }
+/* die Teile teilen sich, was die Lücken übrig lassen; auch ein sehr kleiner Teil bleibt sichtbar, 0 % nicht */
+.pk-bar--split > span { flex: 0 1 auto; min-width: min(4px, calc(var(--pk-value, 0%) * 100)); border-radius: 0; background: var(--pk-series, var(--pk-blue)); }
+.pk-bar--split > span + span { margin-left: min(2px, calc(var(--pk-value, 0%) * 100)); }
 /* Verlauf: ein Strich je Zeitabschnitt, der neueste rechts. Der Zustand steht als Wort daneben oder im Kurzhinweis. */
 .pk-history { display: flex; align-items: stretch; gap: 2px; min-width: 0; height: 20px; }
 .pk-history > span { flex: 1 1 0; min-width: 2px; max-width: 8px; background: linear-gradient(transparent 40%, var(--pk-gray-bg) 40%); }
@@ -474,11 +476,17 @@ textarea.pk-input { display: block; min-height: 84px; max-height: 50dvh; resize:
 .pk-dialog { width: min(512px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 1px solid var(--pk-line); border-radius: var(--pk-radius-panel); background: var(--pk-panel); color: var(--pk-ink); box-shadow: var(--pk-shadow-dialog); overflow: hidden; }
 .pk-dialog[open] { display: flex; flex-direction: column; }
 .pk-dialog--wide { width: min(780px, calc(100vw - 32px)); }
+/* lange Namen ohne Leerzeichen brechen um */
+.pk-dialog :is(h2, h3, p) { overflow-wrap: anywhere; }
+.pk-dialog__ask > div { min-width: 0; }
 .pk-dialog::backdrop { background: rgb(17 24 39 / .6); }
 .pk-dialog form { display: flex; flex-direction: column; min-height: 0; }
 .pk-dialog__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 12px 14px 20px; border-bottom: 1px solid var(--pk-line); }
-.pk-dialog__title { font-size: var(--pk-text-dialog); font-weight: 600; }
+.pk-dialog__title { min-width: 0; font-size: var(--pk-text-dialog); font-weight: 600; }
+.pk-dialog__head > .pk-iconbtn { flex: none; }
 .pk-dialog__body { flex: 1; min-height: 0; padding: 20px; overflow-y: auto; }
+/* Karten behalten ihre Höhe, das Fenster scrollt */
+.pk-dialog__body.pk-stack { grid-auto-rows: max-content; }
 .pk-dialog__foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--pk-line); }
 .pk-dialog__ask { display: flex; gap: 16px; padding: 24px; }
 .pk-dialog__ask > span { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--pk-red-bg); color: var(--pk-red-ink); }
@@ -505,6 +513,9 @@ body:has(.pk-savebar) .pk-toasts { bottom: 100px; }
 .pk-brand { display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: 8px; text-decoration: none; font-size: 24px; font-weight: 600; letter-spacing: -.01em; white-space: nowrap; }
 .pk .pk-brand { color: var(--pk-brand); }
 .pk-brand img { width: 32px; height: 32px; flex: none; }
+/* wird es eng, kürzt sich der Name; die Symbole behalten ihre Größe */
+.pk-brand span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pk-topbar .pk-iconbtn { flex: none; }
 .pk-frame { display: grid; grid-template-columns: 256px minmax(0, 1fr); }
 .pk-sidebar { position: sticky; top: 64px; display: flex; flex-direction: column; justify-content: space-between; gap: 32px; height: calc(100dvh - 64px); padding: 16px 12px; border-right: 1px solid var(--pk-line); background: var(--pk-panel); overflow-y: auto; }
 .pk-nav { display: grid; gap: 2px; }
@@ -550,8 +561,11 @@ body:has(.pk-savebar) .pk-toasts { bottom: 100px; }
   .pk-menu-open .pk-scrim { display: block; position: fixed; inset: 64px 0 0; z-index: 44; background: rgb(17 24 39 / .5); }
 }
 @media (max-width: 480px) {
-  .pk-topbar { padding: 0 8px 0 4px; }
+  .pk-topbar { gap: 4px; padding: 0 8px 0 4px; }
+  .pk-topbar > div { gap: 0; }
+  .pk-topbar > div:last-child { flex: none; }
   .pk-brand { margin-left: 2px; font-size: 18px; }
+  .pk-topbar:has(> div:last-child > :nth-child(3 of :not([hidden]))) .pk-brand { font-size: 16px; }
   .pk-only-large { display: none; }
 }
 
