@@ -90,7 +90,7 @@ async function updatePanel(box, alive) {
 }
 
 // ---------- settings ----------
-const SET_TABS = [["", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["system", "System", "server"], ["account", "Anmeldung", "user"]];
+const SET_TABS = [["", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["system", "System", "server"], ["account", "Mein Konto", "user"]];
 const SET_PAGES = {};
 
 PAGES["/settings"] = async (el, token) => {
