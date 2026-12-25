@@ -145,6 +145,15 @@ const byVersion = (a, b) => String(b).localeCompare(String(a), "de", { numeric: 
 // swOrigin: where the package comes from, the distribution or a third-party source
 const swOrigin = (e) => !(e.packages || []).length || /^(Microsoft )?Windows/.test(e.host_os || "") || e.category === "Virtualisierung" ? "" : e.vendor ? "aus Fremdquelle" : `aus ${(e.host_os || "").replace(/ (GNU\/Linux )?\d.*$/, "") || "der Distribution"}`;
 const swPkgs = (e) => { const p = e.packages || []; return p.slice(0, 2).join(", ") + (p.length > 2 ? ` und ${p.length - 2} weitere` : ""); };
+// order of the categories in the index of programs, others follow by name
+const SWCAT = ["Web-Anwendung", "Webserver", "Sprache", "Datenbank", "Sicherheit", "System", "Container", "Virtualisierung", "Mail", "Netzwerk", "Browser", "Werkzeug"];
+// swVersions: the versions of one program, clients per version and support state (the same version may be
+// supported through the distribution on one client and out of support on another)
+const swVersions = (es) => groupBy(es, (e) => e.cycle + "\t" + swSup(e)).map(([, l]) => ({ cycle: l[0].cycle, n: l.length, sup: swSup(l[0]), until: (l.find((e) => e.eol && e.eol.eol) || { eol: {} }).eol.eol }))
+  .sort((a, b) => byVersion(a.cycle, b.cycle) || SWSUP[b.sup][0] - SWSUP[a.sup][0]);
+const swText = (v) => `${plural(v.n, "Client", "Clients")}, ${{ eol: "ohne Support", soon: "Support endet bald", ok: "unterstützt", none: "Support unbekannt" }[v.sup]}${v.until ? ` ${v.sup === "eol" ? "seit" : "bis"} ${fmtDate(v.until)}` : ""}`;
+// versionBar: the versions as one bar, the width is the clients and the colour the support
+const versionBar = (vers, large) => `<span class="pk-versions${large ? " pk-versions--large" : ""}" role="img" aria-label="${esc(vers.map((v) => `${v.cycle}: ${swText(v)}`).join("; "))}">${vers.map((v) => `<span class="${SWSUP[v.sup][2]}" style="--pk-n: ${v.n}" data-pk-tip="${esc(`${v.cycle}: ${swText(v)}`)}">${large ? esc(v.cycle) : ""}</span>`).join("")}</span>`;
 const SWFILTERS = [["", "Alle"], ["problems", "Handlungsbedarf"], ["eol", "Support-Ende"]];
 
 PAGES["/software"] = async (el, token) => {
@@ -156,24 +165,22 @@ PAGES["/software"] = async (el, token) => {
   el.innerHTML = `<div class="pk-stack" data-top></div>` + panel("Installationen", `<div data-list></div>`, { flush: true, foot: "<span data-count></span>",
     actions: `<div class="pk-filters">${segments("data-sf", "Filter", SWFILTERS, filter)}${selectBox("data-sw", "Programm", [["", "Alle Programme"]], "")}${searchBox("data-q", q, "Client, Version oder Paket …")}</div>` })
     + `<details class="pk-more"><summary>${icon("chevron-down")} Wie wird der Support bewertet?</summary><p>Stammt ein Paket aus dem Archiv der Distribution, kommen die Sicherheitsfixes von der Distribution. Es gilt als unterstützt, solange die Distributionsversion Support hat, auch wenn der Upstream-Support schon endete („Über Distribution“). Bei Paketen aus Fremdquellen (z. B. deb.sury.org, nginx.org, MySQL-Repository) zählt das Upstream-Support-Ende laut endoflife.date.</p></details>`;
-  const supBadges = (es) => { const n = (k) => es.filter((e) => swSup(e) === k).length; return `<span class="pa-badges">${["eol", "soon"].filter(n).map((k) => pill(`${n(k)} ${k === "eol" ? "ohne Support" : "enden bald"}`, SWSUP[k][2])).join("") || pill(...(n("ok") ? ["Unterstützt", "green"] : ["Unbekannt", ""]))}</span>`; };
-  // programs: one line each, a click shows its versions and installations
-  const programs = (progs) => panel("Programme", tableWrap(sortTh("Programm") + sortTh("Versionen") + sortTh("Clients", "pk-table__num") + sortTh("Support") + sortTh("Updates", "pk-table__num pk-col-800") + sortTh("Mit behebbaren hohen Lücken", "pk-table__num pk-col-1280"), progs.map(([id, es]) => `<tr>
-      <td class="pk-break--any"><a href="/software?sw=${enc(id)}" data-go><b>${esc(es[0].name)}</b></a><small>${esc(es[0].category)}</small></td>
-      <td data-label="Versionen" class="pk-break--any">${esc([...new Set(es.map((e) => e.cycle))].sort(byVersion).join(", "))}</td>
-      <td data-label="Clients" class="pk-table__num">${new Set(es.map((e) => e.host_id)).size}</td>
-      <td data-label="Support" data-value="${9 - Math.max(...es.map((e) => SWSUP[swSup(e)][0]))}">${supBadges(es)}</td>
-      <td data-label="Updates" class="pk-table__num pk-col-800">${es.filter((e) => e.upgrade).length || "0"}</td>
-      <td data-label="Hohe Lücken" class="pk-table__num pk-col-1280">${es.filter((e) => swFix(e)).length || "0"}</td></tr>`).join("")), { flush: true, count: progs.length });
-  // versions of the chosen program: clients per version and support state (the same version may be supported
-  // through the distribution on one client and out of support on another)
-  const versions = (es) => {
-    const kept = es.filter((e) => !e.upgrade && e.kept).length, upd = es.filter((e) => e.upgrade).length, fix = es.filter((e) => swFix(e)).length;
-    const facts = [upd ? pill(`${upd} mit Update`, "yellow") : "", kept ? pill(`${kept} mit zurückgehaltenem Update`, "yellow") : "", fix ? pill(`${fix} mit behebbaren hohen Lücken`, "red") : ""].join("");
-    return panel("Versionen", tableWrap(sortTh("Version") + sortTh("Support") + sortTh("Clients", "pk-table__num"), groupBy(es, (e) => e.cycle + "\t" + swSup(e)).sort(([, a], [, b]) => byVersion(a[0].cycle, b[0].cycle) || SWSUP[swSup(b[0])][0] - SWSUP[swSup(a[0])][0]).map(([, l]) => {
-      const until = (l.find((e) => e.eol && e.eol.eol) || { eol: {} }).eol.eol, sup = swSup(l[0]);
-      return `<tr><td class="pk-break--any"><b>${esc(l[0].cycle)}</b></td><td data-label="Support" data-value="${9 - SWSUP[sup][0]}">${pill(SWSUP[sup][1], SWSUP[sup][2])}${until ? ` <span class="pk-muted">${sup === "eol" ? "seit" : "bis"} ${esc(fmtDate(until))}</span>` : ""}</td><td data-label="Clients" class="pk-table__num">${l.length}</td></tr>`;
-    }).join("")), { flush: true, actions: facts ? `<span class="pa-badges">${facts}</span>` : "" });
+  // index: one card per program, grouped by category; a click shows its versions and only its installations
+  const card = (id, es) => {
+    const vers = swVersions(es), cycles = [...new Set(vers.map((v) => v.cycle))], bad = es.filter(swProblem).length;
+    const t = es.some((e) => swSup(e) === "eol" || swFix(e) > 0) ? "red" : bad || es.some((e) => e.upgrade || (e.kept || []).length) ? "yellow" : "green";
+    return `<li><button type="button" class="pk-index__card pk-index__card--${t}${es.some(match) ? "" : " pk-index__card--dim"}" data-prog="${esc(id)}" aria-pressed="${sw === id}"><b>${esc(es[0].name)}</b><span class="pk-count${bad ? (t === "yellow" ? " pk-count--yellow" : "") : " pk-count--plain"}">${bad || es.length}<span class="pk-sr"> ${bad ? "mit Handlungsbedarf" : es.length === 1 ? "Installation" : "Installationen"}</span></span><small>${esc(cycles.length > 1 ? `${cycles[cycles.length - 1]} – ${cycles[0]}` : cycles[0] || "")}</small>${versionBar(vers)}</button></li>`;
+  };
+  const index = (progs) => `<nav class="pk-index" aria-label="Programme">${groupBy(progs, ([, es]) => es[0].category).sort(([a], [b]) => (SWCAT.indexOf(a) + 1 || 99) - (SWCAT.indexOf(b) + 1 || 99) || a.localeCompare(b, "de"))
+    .map(([cat, list]) => `<ul aria-label="${esc(cat)}">${list.map(([id, es]) => card(id, es)).join("")}</ul>`).join("")}</nav>`;
+  // details of the chosen program
+  const details = (es) => {
+    const n = (fn) => es.filter(fn).length, vers = swVersions(es);
+    const facts = [[n((e) => swSup(e) === "eol"), "ohne Support", "red"], [n((e) => swFix(e) > 0), "mit behebbaren hohen Lücken", "red"], [n((e) => swSup(e) === "soon"), "mit bald endendem Support", "yellow"],
+      [n((e) => e.upgrade), "mit Update", "yellow"], [n((e) => !e.upgrade && (e.kept || []).length), "mit zurückgehaltenem Update", "yellow"]].filter(([x]) => x).map(([x, text, t]) => pill(`${x} ${text}`, t)).join("");
+    return panel(es[0].name, `<div class="pk-stack">${facts ? `<div class="pa-badges">${facts}</div>` : ""}${versionBar(vers, true)}
+      <ul class="pk-legend">${vers.map((v) => `<li style="--pk-series: var(--pk-${SWSUP[v.sup][2] || "faint"})"><span><b>${esc(v.cycle)}</b> ${esc(swText(v))}</span></li>`).join("")}</ul></div>`,
+      { actions: `<button class="pk-btn pk-btn--plain pk-btn--small" type="button" data-prog="">${icon("x")} Alle Programme</button>` });
   };
   const row = (e) => {
     const tab = e.path || e.id === "aio" ? "apps" : "software";
@@ -188,10 +195,11 @@ PAGES["/software"] = async (el, token) => {
     const all = data.entries || [], find = q.trim().toLowerCase();
     if (sw && !all.some((e) => e.id === sw)) sw = "";
     const progs = groupBy(all, (e) => e.id).sort(([, a], [, b]) => a[0].name.localeCompare(b[0].name, "de")), cur = sw ? all.filter((e) => e.id === sw) : null;
-    redraw(qs("[data-top]", el), pageHead(cur ? esc(cur[0].name) : "Wichtige Pakete", cur ? esc(`${cur[0].category} auf ${plural(new Set(cur.map((e) => e.host_id)).size, "Client", "Clients")}`) : "PHP, Datenbanken, Webserver, OpenSSL, OpenSSH, Kernel und mehr mit Version, Support-Ende und bekannten Lücken.",
-      `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Jetzt abgleichen</button>`, cur ? ["/software", "Wichtige Pakete"] : null)
+    redraw(qs("[data-top]", el), pageHead("Wichtige Pakete", "PHP, Datenbanken, Webserver, OpenSSL, OpenSSH, Kernel und mehr mit Version, Support-Ende und bekannten Lücken.",
+      `<button class="pk-btn pk-btn--plain" type="button" data-refresh>${icon("refresh")} Jetzt abgleichen</button>`)
       + (data.online ? "" : callout("yellow", "Abgleich ausgeschaltet", 'Sicherheitslücken und Support-Daten werden nicht abgefragt. Einschalten unter <a href="/settings" data-go>Einstellungen</a>.'))
-      + (cur ? versions(cur) : all.length ? programs(progs) : ""));
+      + (all.length ? index(progs) : "") + (cur ? details(cur) : ""));
+    qsa("[data-prog]", el).forEach((b) => b.onclick = () => { const was = sw; sw = b.dataset.prog === sw ? "" : b.dataset.prog; draw(); const x = qsa(".pk-index [data-prog]", el).find((c) => c.dataset.prog === (sw || was)); if (x) x.focus({ preventScroll: true }); });
     qs("[data-refresh]", el).onclick = (e) => run(e.currentTarget, async () => { await POST("/api/risk/refresh"); await new Promise((r) => setTimeout(r, 2500)); await load(); }, "Abgleich gestartet, Ergebnisse erscheinen nach und nach.");
     setOptions(qs("[data-sw]", el), [["", "Alle Programme"], ...progs.map(([id, es]) => [id, es[0].name])], sw);
     pressed(el, "data-sf", filter);
@@ -205,7 +213,7 @@ PAGES["/software"] = async (el, token) => {
   };
   const load = async () => { const r = await GET("/api/software"); if (token !== pageToken) return; data = r; draw(); };
   qsa("[data-sf]", el).forEach((b) => b.onclick = () => { filter = b.dataset.sf; draw(); });
-  qs("[data-sw]", el).onchange = (e) => go(e.target.value ? `/software?sw=${enc(e.target.value)}` : "/software");
+  qs("[data-sw]", el).onchange = (e) => { sw = e.target.value; draw(); };
   qs("[data-q]", el).oninput = (e) => { q = e.target.value; draw(); };
   draw();
   every(60000, token, load);
