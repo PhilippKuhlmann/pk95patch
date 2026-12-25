@@ -30,7 +30,7 @@
 .pa-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
 .pa-section { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line); }
 .pk-panel--flush .pk-empty { margin: var(--pk-space-4); }
-.pa-time { width: 130px; flex: none; }
+.pa-time { width: 130px; flex: none; } /* around the field: the kit puts a frame with the clock around the input itself */
 
 /* counts are red by default (missing block: other tones) */
 .pk .pa-count--yellow { background: var(--pk-yellow-bg); color: var(--pk-yellow-ink); }
