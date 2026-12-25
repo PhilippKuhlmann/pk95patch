@@ -62,8 +62,8 @@ function eolTip(e) {
   return e.eol ? `Support bis ${fmtDate(e.eol)} (Upstream${e.via === "upstream" ? ", Paket aus Fremdquelle" : ""}).` : "";
 }
 const eolPill = (e) => (!e || !EOLS[e.state] ? NONE : tipped(pill(...EOLS[e.state]), eolTip(e)));
-const eolSub = (e) => (!e ? "" : e.state === "eol" ? (e.eol ? `<small>seit ${esc(fmtDate(e.eol))}${e.via === "os" ? " (mit dem OS)" : ""}</small>` : "")
-  : `${e.eol ? `<small>bis ${esc(fmtDate(e.eol))}</small>` : ""}${e.via === "distro" && e.upstream_state === "eol" ? "<small>Upstream beendet</small>" : ""}`);
+const eolSub = (e) => (!e ? "" : e.state === "eol" ? (e.eol ? line(`seit ${fmtDate(e.eol)}${e.via === "os" ? " (mit dem OS)" : ""}`, "pa-full") : "")
+  : `${e.eol || (e.via === "distro" && e.upstream_state === "eol") ? line([e.eol ? `bis ${fmtDate(e.eol)}` : "", e.via === "distro" && e.upstream_state === "eol" ? "Upstream beendet" : ""].filter(Boolean).join(", "), "pa-full") : ""}`);
 
 // ---------- vulnerabilities ----------
 // vulnBadge: the counts are the fixable findings (an update closes them); findings without a fix
