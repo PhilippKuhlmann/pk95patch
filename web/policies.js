@@ -145,15 +145,21 @@ PAGES["/agents"] = async (el, token) => {
     const r = await GET("/api/agents");
     if (token !== pageToken) return;
     const bins = r.binaries || [];
-    el.innerHTML = pageHead("Agents & SSH", "Zwei Wege, einen Client anzubinden: Der Agent meldet sich selbst per HTTPS, auch hinter Firewall und NAT. Oder PK95 Patch verbindet sich per SSH.")
-      + `<div class="pk-grid pk-grid--l">${panel("Mit Agent", `<div class="pk-stack"><ol class="pa-steps"><li>Den Befehl als <b class="pa-inline">root</b> auf dem Client ausführen (Debian, Ubuntu, Proxmox, Rocky, Alma, RHEL, Fedora mit systemd).</li>
-          <li>Das Skript lädt den Agent von hier, prüft die SHA-256-Prüfsumme, meldet ihn an und richtet den Dienst <code>pk95patch-agent</code> ein.</li>
-          <li>Der Client erscheint sofort in der Liste, die erste Prüfung läuft. Der Agent führt nur seine eingebauten Skripte aus, nie fremden Code vom Server.</li></ol>
-          ${state.locked ? locked("Hier steht sonst der fertige Befehl mit Serveradresse und Anmeldeschlüssel zum Kopieren.") : r.command ? codeBlock(r.command) : r.insecure_url ? callout("yellow", "HTTPS-Adresse fehlt", 'Agents verbinden sich nur über HTTPS. Unter <a href="/settings" data-go>Einstellungen</a> die https://-Adresse dieses Servers eintragen.') : callout("yellow", "Agent-Dateien fehlen", "Im Docker-Image liegen sie unter /opt/pk95patch/agents. Ohne Image: <code>make agents</code>.")}
-          ${r.command_windows ? `<p><b>Windows-PCs und -Server</b> (Windows 10 und 11, Server 2016 und neuer): in einer PowerShell als Administrator ausführen. Der Agent läuft danach als Dienst; Windows Update lädt nur noch herunter, installiert wird über PK95 Patch.</p>${codeBlock(r.command_windows)}` : ""}</div>`, { actions: tag("empfohlen") })}
-        ${panel("Per SSH", `<div class="pk-stack"><p>Öffentlichen Schlüssel von PK95 Patch beim Benutzer root (oder einem Benutzer mit sudo ohne Passwort) hinterlegen, dann den Client hinzufügen.</p>
+    const insecure = r.insecure_url && callout("yellow", "HTTPS-Adresse fehlt", 'Agents verbinden sich nur über HTTPS. Unter <a href="/settings" data-go>Einstellungen</a> die https://-Adresse dieses Servers eintragen.');
+    const command = (cmd) => state.locked ? locked("Hier steht sonst der fertige Befehl mit Serveradresse und Anmeldeschlüssel zum Kopieren.") : cmd ? codeBlock(cmd)
+      : insecure || callout("yellow", "Agent-Dateien fehlen", "Im Docker-Image liegen sie unter /opt/pk95patch/agents. Ohne Image: <code>make agents</code>.");
+    // one card per system: the way in and the way out again
+    const system = (title, how, install, cmd, remove, uninstall) => panel(title, `<div class="pk-stack"><h3><b>Installieren</b></h3><p>${install}</p>${command(cmd)}
+        <div class="pa-section pk-stack"><h3><b>Deinstallieren</b></h3><p>${remove} Danach in PK95 Patch den Client öffnen und unter „Mehr“ entfernen.</p>${codeBlock(uninstall)}</div></div>`, { actions: tag(how) });
+    el.innerHTML = pageHead("Agents & SSH", "Der Agent ist der empfohlene Weg: Er meldet sich selbst per HTTPS, auch hinter Firewall und NAT. Linux-Clients gehen auch ohne Agent per SSH.")
+      + `<div class="pk-grid pk-grid--l">${system("Agent für Linux", "im Terminal als root", "Für Debian, Ubuntu, Proxmox, Rocky, Alma, RHEL und Fedora mit systemd. Der Befehl richtet den Dienst <code>pk95patch-agent</code> ein, der Client erscheint nach wenigen Sekunden unten in der Liste.", r.command,
+        "Entfernt Dienst, Programm und Zugangsdaten. Eigene Skripte unter <code>/etc/pk95patch/hooks</code> bleiben liegen.", r.uninstall)}
+        ${system("Agent für Windows", "in PowerShell als Administrator", "Für Windows 10 und 11 sowie Server 2016 und neuer. Der Agent läuft danach als Dienst. Windows Update lädt nur noch herunter, installiert wird über PK95 Patch.", r.command_windows,
+        "Entfernt Dienst, Programm und Zugangsdaten, auch eigene Skripte unter <code>C:\\ProgramData\\PK95Patch\\hooks</code>. Windows Update installiert dann wieder selbst.", r.uninstall_windows)}</div>
+      ${panel("Ohne Agent per SSH", `<div class="pk-stack"><p>Öffentlichen Schlüssel von PK95 Patch beim Benutzer root (oder einem Benutzer mit sudo ohne Passwort) hinterlegen, dann den Client hinzufügen.</p>
           ${state.locked ? locked("Hier steht sonst der Befehl, der den öffentlichen Schlüssel auf dem Client hinterlegt.") : `${codeBlock(sshCommand(r.public_key))}<p class="pk-muted">Fingerabdruck des Schlüssels: <span class="pk-mono pk-break--any">${esc(r.key_fingerprint)}</span>. Den Host-Schlüssel jedes Clients merkt sich PK95 Patch beim ersten Kontakt.</p>`}
-          <div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-add>${icon("plus")} Client per SSH hinzufügen</button></div></div>`, { actions: tag("ohne Installation") })}</div>
+          <p class="pk-muted">Wieder trennen: den Client in PK95 Patch entfernen und die Zeile mit dem Schlüssel auf dem Client aus <code>~/.ssh/authorized_keys</code> löschen.</p>
+          <div class="pk-actions"><button class="pk-btn pk-btn--plain" type="button" data-add>${icon("plus")} Client per SSH hinzufügen</button></div></div>`, { actions: tag("nur Linux") })}
       <div class="pk-stack" data-agents>${agentPanel(r)}</div>
       ${panel("Anmeldung der Agents", kv([
     ["Anmeldeschlüssel", `${state.locked ? "in der Demo nicht sichtbar" : r.enroll_key ? copyValue(r.enroll_key) : "—"}<div class="pk-muted">Nur für die Installation. Jeder Agent bekommt danach eigene Zugangsdaten.</div>`],
@@ -166,7 +172,7 @@ PAGES["/agents"] = async (el, token) => {
           <td data-label="Datei" class="pk-mono pk-break--any">${esc(b.file)}</td><td data-label="Größe" class="pk-table__num pk-nowrap">${b.available ? esc(fmtBytes(b.size)) : "—"}</td>
           <td data-label="SHA-256" class="pk-mono pk-col-800 pk-break--any">${b.sha256 ? esc(b.sha256) : NONE}</td>
           <td class="pk-table__act">${state.locked ? "" : b.available ? `<a class="pk-iconbtn" href="/agent/download/${enc(b.os)}/${enc(b.arch)}" download ${tip(`${b.file} herunterladen`)}>${icon("download")}</a>` : pill("Fehlt", "red")}</td></tr>`).join("")),
-    { flush: true, foot: "<span>Manuell: <code>PK95PATCH_KEY=SCHLÜSSEL pk95patch-agent install --server URL --fingerprint SHA256</code>. Entfernen: <code>pk95patch-agent uninstall</code>. Lokal testen: <code>pk95patch-agent scan</code>.</span>" })}
+    { flush: true, foot: "<span>Manuell: <code>PK95PATCH_KEY=SCHLÜSSEL pk95patch-agent install --server URL --fingerprint SHA256</code>. Lokal testen: <code>pk95patch-agent scan</code>.</span>" })}
       ${panel("Eigene Skripte vor und nach Updates", `<div class="pk-stack"><p>Skripte, die du auf dem Client ablegst, laufen bei jeder Installation (auch per Richtlinie und im Patchplan), z. B. um eine Anwendung in den Wartungsmodus zu setzen. PK95 Patch schickt selbst nie Befehle; es führt nur aus, was auf dem Client liegt.</p>${kv([
     ["Linux", '<code>/etc/pk95patch/hooks/pre-upgrade.d/</code>, <code>post-upgrade.d/</code>, <code>pre-reboot.d/</code><div class="pk-muted">ausführbar, Eigentümer root, nicht für Gruppe oder andere beschreibbar</div>'],
     ["Windows", '<code>C:\\ProgramData\\PK95Patch\\hooks\\pre-upgrade.d\\</code> und so weiter<div class="pk-muted"><code>.ps1</code>, <code>.cmd</code>, <code>.bat</code>; nur für Administratoren änderbar</div>'],

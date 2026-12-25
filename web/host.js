@@ -258,7 +258,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
     on("[data-edit]", () => hostDialog(h, r.groups, r.public_key, reload));
     on("[data-donex]", () => { done = null; draw(); });
     on("[data-del]", async () => {
-      const agent = h.transport === "agent" ? " Deinstalliere danach auch den Agent auf dem Client: pk95patch-agent uninstall. Er läuft sonst weiter, sein Zugang ist aber ungültig." : "";
+      const agent = h.transport === "agent" ? " Deinstalliere danach auch den Agent auf dem Client, den Befehl zeigt die Seite „Agents & SSH“. Er läuft sonst weiter, sein Zugang ist aber ungültig." : "";
       if (!(await confirmDialog({ title: `${h.name} entfernen?`, text: `Zustand, Verlauf und Zugangsdaten des Clients werden gelöscht. Auf dem Client selbst ändert sich nichts.${agent}`, button: "Entfernen", tone: "red" }))) return;
       try { await DEL(base); toast(`${h.name} entfernt.`); go("/hosts"); } catch (e) { toastErr(e); }
     });

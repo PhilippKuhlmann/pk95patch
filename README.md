@@ -107,7 +107,7 @@ Im Protokoll steht der Einrichtungscode. Zeitzone und Adresse stehen in der `doc
 
 **Mit Agent (empfohlen).** Unter *Agents & SSH* steht ein fertiger Befehl, für Linux als root und für Windows in einer
 PowerShell als Administrator. Der Agent meldet sich selbst per HTTPS beim Server. Auf dem Client ist kein offener Port
-nötig, auch hinter einer Firewall.
+nötig, auch hinter einer Firewall. Dort steht für beide Systeme auch der Befehl zum Deinstallieren.
 
 **Per SSH, ohne Installation (nur Linux).** Den öffentlichen Schlüssel von dort beim Benutzer root hinterlegen, oder bei
 einem Benutzer mit `sudo` ohne Passwort, und den Client unter *Clients* hinzufügen.
@@ -122,7 +122,7 @@ Neue Clients kommen in die Richtlinie „Standard“, die nur meldet. Installier
 PK95PATCH_KEY=SCHLÜSSEL pk95patch-agent install --server URL [--fingerprint SHA256]   # oder --key (sichtbar für alle Benutzer)
 pk95patch-agent scan        # Prüfung lokal ausführen und anzeigen
 pk95patch-agent check       # antwortet der Server, und kennt er diesen Client?
-pk95patch-agent uninstall
+pk95patch-agent uninstall   # Windows: den Befehl von „Agents & SSH“ nehmen, er löscht auch das Programm
 ```
 
 Dienst `pk95patch-agent` (systemd), Konfiguration `/etc/pk95patch-agent/agent.json`.

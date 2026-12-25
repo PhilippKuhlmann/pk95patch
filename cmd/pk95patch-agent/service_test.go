@@ -128,9 +128,19 @@ func TestServiceUpdate(t *testing.T) {
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("install: %v %s", err, b)
 	}
-	defer func() {
-		if b, err := exec.Command(files["9.0.0"], "uninstall").CombinedOutput(); err != nil {
+	defer func() { // with the commands of the page "Agents & SSH"
+		un, gone := exec.Command("sh", "-c", agentdist.UninstallCommand), agent.BinaryPath
+		if runtime.GOOS == "windows" {
+			un, gone = exec.Command("powershell.exe", "-NoProfile", "-Command", agentdist.UninstallCommandWindows), filepath.Dir(agent.BinaryPath)
+		}
+		b, err := un.CombinedOutput()
+		if err != nil {
 			t.Errorf("uninstall: %v %s", err, b)
+		}
+		for _, p := range []string{gone, agent.ConfigPath} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Errorf("%s is still there after uninstalling (%v): %s", p, err, b)
+			}
 		}
 	}()
 	if b, err := exec.Command(agent.BinaryPath, "check").CombinedOutput(); err != nil {

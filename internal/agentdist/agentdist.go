@@ -297,3 +297,11 @@ func Command(p Params, key string, bins []Binary) string {
 	}
 	return sb.String()
 }
+
+// The commands that remove the agent again. They hold no secret and work without the server.
+// Windows cannot delete a program while it runs: "uninstall" leaves its own file, the shell
+// removes the folder afterwards, but only when uninstalling worked.
+const (
+	UninstallCommand        = `$(command -v sudo) /usr/local/bin/pk95patch-agent uninstall`
+	UninstallCommandWindows = `& "$env:ProgramFiles\PK95Patch\pk95patch-agent.exe" uninstall; if ($LASTEXITCODE -eq 0) { Start-Sleep 2; Remove-Item -Recurse -Force "$env:ProgramFiles\PK95Patch" }`
+)

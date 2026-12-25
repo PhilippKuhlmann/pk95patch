@@ -10,6 +10,9 @@ Zurück zur [README](../README.md).
   - **SSH** (agentlos): PK95 Patch hat einen eigenen Ed25519-Schlüssel (Datei `ssh_ed25519` im Datenverzeichnis).
     Öffentlichen Schlüssel bei root hinterlegen (oder einem Benutzer mit `sudo` ohne Passwort). Host-Schlüssel
     werden beim ersten Kontakt gemerkt; ein geänderter Schlüssel wird abgelehnt, bis er zurückgesetzt wird.
+  - *Agents & SSH* zeigt je eine Karte für Linux und Windows, jeweils mit dem Befehl zum Installieren und zum
+    Deinstallieren. Beim Deinstallieren gehen Dienst, Programm und Zugangsdaten, unter Windows auch eigene Skripte; Windows
+    Update installiert dann wieder selbst. Den Client danach in PK95 Patch entfernen.
 - **Distributionen:** Debian, Ubuntu, Proxmox VE (apt) sowie Rocky, AlmaLinux, RHEL, Fedora (dnf/yum).
 - **Updates überwachen:** Paketlisten aktualisieren, verfügbare Updates mit Version und Quelle,
   Sicherheitsupdates (apt: Security-Quellen; dnf: `updateinfo` mit RHSA/RLSA/ALSA und Schwere), Neustart nötig
