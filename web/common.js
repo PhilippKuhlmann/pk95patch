@@ -72,10 +72,11 @@ function vulnBadge(v) {
   if (!v) return NONE;
   const rest = int(v.medium) + int(v.low) + int(v.unknown), open = int(v.open_critical) + int(v.open_high);
   const parts = [v.critical ? pill(`${int(v.critical)} kritisch`, "red") : "", v.high ? pill(`${int(v.high)} hoch`, "red") : "", rest ? pill(`${v.critical || v.high ? "+" : ""}${rest} ${v.critical || v.high ? "weitere" : "niedriger"}`) : ""].filter(Boolean);
-  const text = `Per Update behebbar: ${int(v.critical)} kritisch, ${int(v.high)} hoch, ${int(v.medium)} mittel, ${int(v.low)} niedrig, ${int(v.unknown)} unbewertet.`
-    + ` Ohne Fix: ${int(v.open)}, davon ${int(v.open_critical)} kritisch und ${int(v.open_high)} hoch (die Distribution hat noch keinen Fix oder stuft sie als unwichtig ein).`;
-  return `<span class="pa-badges" data-pk-tip="${esc(text)}">${parts.join("") || '<span class="pk-muted">keine behebbaren</span>'}${open ? `<small>${open} ohne Fix</small>` : ""}</span>`;
+  return `<span class="pa-badges" data-pk-tip="${esc(vulnTip(v))}">${parts.join("") || '<span class="pk-muted">keine behebbaren</span>'}${open ? `<small>${open} ohne Fix</small>` : ""}</span>`;
 }
+// vulnTip: all counts in words
+const vulnTip = (v) => `Per Update behebbar: ${int(v.critical)} kritisch, ${int(v.high)} hoch, ${int(v.medium)} mittel, ${int(v.low)} niedrig, ${int(v.unknown)} unbewertet.`
+    + ` Ohne Fix: ${int(v.open)}, davon ${int(v.open_critical)} kritisch und ${int(v.open_high)} hoch (die Distribution hat noch keinen Fix oder stuft sie als unwichtig ein).`;
 // vulnInfo: without a complete lookup "none" would be wrong; earlier findings stay visible beside the note
 const vulnInfo = (v, assessed) => assessed ? vulnBadge(v) : `${v && int(v.critical) + int(v.high) + int(v.medium) + int(v.low) + int(v.unknown) ? vulnBadge(v) + " " : ""}<span class="pk-muted" data-pk-tip="Abgleich ausgeschaltet, noch nicht gelaufen, unvollständig oder für dieses System nicht verfügbar">nicht abgeglichen</span>`;
 const vulnSort = (v) => (v ? int(v.critical) * 1e6 + int(v.high) * 1e3 + int(v.medium) + int(v.low) + int(v.unknown) : -1);

@@ -29,33 +29,42 @@ function groupHosts(list, by) {
   return groupBy(list, name).map(([k, hs]) => ({ key: k || "-", name: k || (by === "site" ? "Ohne Standort" : "—"), hosts: hs, rank: worst(hs) }))
     .sort((a, b) => (a.key === "-") - (b.key === "-") || b.rank - a.rank || a.name.localeCompare(b.name, "de"));
 }
-function groupHead(g, open, sel) {
+function groupHead(g, open, sel, picking) {
   const n = (fn) => g.hosts.filter(fn).length, chosen = n((h) => sel.has(h.id));
   const bad = n((h) => !h.disabled && isDown(h)), eol = n((h) => !h.disabled && !isDown(h) && h.eol === "eol"), sec = n((h) => h.security > 0), upd = n((h) => !h.disabled && updClass(h) === "updates"), boot = n((h) => h.reboot);
   const notes = [bad ? pill(`${bad} mit Fehler`, "red") : "", eol ? pill(`${eol} ohne Support`, "red") : "", sec ? pill(`${sec} mit Sicherheitsupdates`, "yellow") : "", upd ? pill(`${upd} mit Updates`, "yellow") : "", boot ? pill(`${boot} Neustart nötig`, "yellow") : ""].filter(Boolean);
-  return `<tr class="pa-group"><td class="pa-pick"><input type="checkbox" data-gsel="${esc(g.key)}" aria-label="Alle in ${esc(g.name)} auswählen"></td>
-    <td colspan="7"><span class="pa-group__row"><button type="button" class="pk-link" data-gtog="${esc(g.key)}" aria-expanded="${open}">${icon(open ? "chevron-down" : "chevron-right")}<b class="pk-break--any">${esc(g.name)}</b></button>
+  return `<tr class="pa-group pk-table__folder">${picking ? `<td class="pa-pick"><input type="checkbox" data-gsel="${esc(g.key)}" aria-label="Alle in ${esc(g.name)} auswählen"></td>` : ""}
+    <td colspan="7"><span class="pa-group__row"><button type="button" class="pk-folder" data-gtog="${esc(g.key)}" aria-expanded="${open}">${icon("chevron-down")}${esc(g.name)}</button>
       <span class="pk-muted">${!open && chosen ? `${chosen} von ${g.hosts.length} ausgewählt` : g.hosts.length}</span>${notes.join("") || (n((h) => updClass(h) === "ok") ? pill("Alles aktuell", "green") : "")}</span></td></tr>`;
 }
+// line is the small second line of a cell; what does not fit is in the tip
+const line = (text, cls = "") => text ? `<small class="pk-clamp pk-clamp--1${cls ? " " + cls : ""}" data-pk-tip="${esc(text)}">${esc(text)}</small>` : "";
+// vulnCell: the worst findings an update closes as a badge, everything else in the line below
+function vulnCell(h) {
+  const v = h.vulns, crit = int(v.critical), high = int(v.high), rest = int(v.medium) + int(v.low) + int(v.unknown), noFix = int(v.open_critical) + int(v.open_high);
+  const top = crit ? pill(`${crit} kritisch`, "red") : high ? pill(`${high} hoch`, "red") : rest ? pill(`${rest} niedriger`) : `<span class="pk-muted">${h.assessed ? "keine behebbaren" : "nicht abgeglichen"}</span>`;
+  const more = [crit && high ? `${high} hoch` : "", (crit || high) && rest ? `${rest} weitere` : "", noFix ? `${noFix} ohne Fix` : "", !h.assessed && (crit || high || rest) ? "nicht abgeglichen" : ""].filter(Boolean).join(", ");
+  return `<div${h.assessed ? ` data-pk-tip="${esc(vulnTip(v))}"` : ""}>${top}${more ? `<small class="pk-clamp pk-clamp--1">${esc(more)}</small>` : ""}</div>`;
+}
 const supportCell = (h) => !h.eol ? (h.scanned ? '<span class="pk-muted">in Ordnung</span>' : NONE)
-  : `${pill(h.eol === "eol" ? "Ohne Support" : "Endet bald", h.eol === "eol" ? "red" : "yellow")}<small class="pk-break--any pa-clamp">${esc([...(h.eol_items || []), ...(h.soon_items || [])].join(", "))}</small>`;
+  : `${pill(h.eol === "eol" ? "Ohne Support" : "Endet bald", h.eol === "eol" ? "red" : "yellow")}${line([...(h.eol_items || []), ...(h.soon_items || [])].join(", "))}`;
 const updatesCell = (h) => !h.scanned ? NONE : h.updates ? `<b>${int(h.updates)}</b>${h.security ? `<small>${int(h.security)} Sicherheit</small>` : ""}` : "0";
 // a running job says what is done; otherwise the state, and that a restart is waiting
-const hostState = (h) => `<span class="pa-badges">${h.job ? pill(`${KIND[h.job.kind] || h.job.kind} ${h.job.state === "running" ? "läuft" : "wartet"}`, h.job.state === "running" ? "blue" : "", h.job.state === "running")
-  : h.rebooting ? pill("Neustart läuft", "blue", true) : !h.disabled && h.last_error && h.state !== "offline" ? pill("Fehler", "red") + (h.state === "error" ? "" : hostPill(h.state)) : hostPill(h.disabled ? "disabled" : h.state)}${h.reboot && !h.rebooting ? pill("Neustart nötig", "yellow") : ""}</span>`;
-function hostLine(h, by, sel) {
+const hostState = (h) => `${h.job ? pill(`${KIND[h.job.kind] || h.job.kind} ${h.job.state === "running" ? "läuft" : "wartet"}`, h.job.state === "running" ? "blue" : "", h.job.state === "running")
+  : h.rebooting ? pill("Neustart läuft", "blue", true) : !h.disabled && h.last_error && h.state !== "offline" ? pill("Fehler", "red") : hostPill(h.disabled ? "disabled" : h.state)}${line([!h.job && !h.rebooting && !h.disabled && h.last_error && !["offline", "error"].includes(h.state) ? (HSTATE[h.state] || HSTATE.new)[0] : "", h.reboot && !h.rebooting ? "Neustart nötig" : ""].filter(Boolean).join(", "), "pa-yellow")}`;
+function hostLine(h, by, sel, picking) {
   const info = [osShort(h) || (h.state === "new" ? "noch nicht geprüft" : ""), by !== "site" ? h.site : ""].filter(Boolean).join(" · ");
   const more = [h.address, TRANSPORT[h.transport], virtLabel(h), h.pve ? [pveLabel(h.pve), h.pve.unknown ? "Gäste und Aufgaben unbekannt" : h.pve.product === "pve" ? pveGuests(h.pve) : "", pveTasks(h.pve)].filter(Boolean).join(", ") : ""].filter(Boolean).join(" · ");
   const policy = [MODES[h.group_mode] || MODES.off, h.frozen ? `Sperrzeit bis ${h.frozen}` : h.next_window ? fmtNext(h.next_window) : ""].filter(Boolean).join(", ");
-  return `<tr data-href="${esc(hostHref(h.id))}"${h.disabled ? ' class="pk-table__off"' : ""}>
-    <td class="pa-pick"><input type="checkbox" data-sel="${esc(h.id)}"${sel.has(h.id) ? " checked" : ""} aria-label="${esc(h.name)} auswählen"></td>
-    <td class="pk-break--any" data-pk-tip="${esc(more)}">${hostLink(h.id, h.name)}<small>${esc(info)}</small>${!h.disabled && h.last_error ? `<small class="pa-red pa-clamp">${esc(h.last_error)}</small>` : ""}</td>
+  return `<tr ${picking ? "data-pickrow" : `data-href="${esc(hostHref(h.id))}"`}${h.disabled ? ' class="pk-table__off"' : ""}>
+    ${picking ? `<td class="pa-pick"><input type="checkbox" data-sel="${esc(h.id)}"${sel.has(h.id) ? " checked" : ""} aria-label="${esc(h.name)} auswählen"></td>` : ""}
+    <td class="pk-break--any pa-name" data-pk-tip="${esc([!h.disabled && h.last_error ? info : "", more].filter(Boolean).join(" · "))}">${picking ? `<b>${esc(h.name)}</b>` : hostLink(h.id, h.name)}${!h.disabled && h.last_error ? line(h.last_error, "pa-red") : `<small class="pk-clamp pk-clamp--1">${esc(info)}</small>`}</td>
     <td data-label="Zustand">${hostState(h)}</td>
-    <td data-label="Richtlinie" class="pk-col-1280 pk-break--any pa-wide">${esc(h.group_name)}<small>${esc(policy)}</small></td>
+    <td data-label="Richtlinie" class="pk-col-1280 pa-wide"><span class="pk-clamp pk-clamp--1">${esc(h.group_name)}</span>${line(policy)}</td>
     <td data-label="Updates" class="pk-table__num">${updatesCell(h)}</td>
-    <td data-label="Lücken" class="pk-col-800 pa-wide">${!h.scanned ? NONE : vulnInfo(h.vulns, h.assessed)}</td>
+    <td data-label="Lücken" class="pk-col-800 pa-wide">${!h.scanned ? NONE : vulnCell(h)}</td>
     <td data-label="Support" class="pk-col-1280">${supportCell(h)}</td>
-    <td data-label="Geprüft" class="pk-col-1440">${ago(h.scanned)}${h.last_upgrade ? `<small>Updates ${esc(fmtAgo(h.last_upgrade))}</small>` : ""}</td></tr>`;
+    <td data-label="Geprüft" class="pk-col-1440 pk-nowrap">${ago(h.scanned)}${h.last_upgrade ? `<small>Updates ${esc(fmtAgo(h.last_upgrade))}</small>` : ""}</td></tr>`;
 }
 
 PAGES["/hosts"] = async (el, token) => {
@@ -67,15 +76,18 @@ PAGES["/hosts"] = async (el, token) => {
   let coll = new Set();
   try { coll = new Set(JSON.parse(lsGet("pk95patch-hcoll") || "[]")); } catch (e) { /* start with all open */ }
   const sel = new Set();
+  let picking = false; // "Auswählen" shows the checkboxes, a click on a row selects it then
   let data = await GET("/api/hosts");
   if (token !== pageToken) return;
   if (by === null || !GROUPBY.some(([k]) => k === by)) by = (data.sites || []).length > 1 ? "site" : ""; // one site: grouping by it shows nothing
   el.innerHTML = pageHead("Clients", "Server, PCs, VMs und Container mit ihrem Update-Stand.",
     `<a class="pk-btn pk-btn--plain" href="/agents" data-go>${icon("download")} Agent installieren</a><button class="pk-btn" type="button" data-add>${icon("plus")} Per SSH hinzufügen</button>`)
     + `<div data-bulk hidden></div>` + panel("Alle Clients", `<div data-list></div>`, { flush: true, foot: `<span data-count></span><button type="button" class="pk-link" data-collall></button>`,
-      actions: `<div class="pk-filters">${selectBox("data-f", "Zustand", HFILTERS, filter)}${selectBox("data-group", "Richtlinie", [["", "Alle Richtlinien"]], "")}${selectBox("data-site", "Standort", [["", "Alle Standorte"]], "")}${selectBox("data-by", "Gruppieren", GROUPBY, by)}${searchBox("data-q", q)}</div>` });
+      actions: `<button class="pk-btn pk-btn--plain pk-btn--small pa-pickbtn" type="button" data-picking aria-pressed="false">Auswählen</button><div class="pk-filters">${selectBox("data-f", "Zustand", HFILTERS, filter)}${selectBox("data-group", "Richtlinie", [["", "Alle Richtlinien"]], "")}${selectBox("data-site", "Standort", [["", "Alle Standorte"]], "")}${selectBox("data-by", "Gruppieren", GROUPBY, by)}${searchBox("data-q", q)}</div>` });
   const box = qs("[data-list]", el), bar = qs("[data-bulk]", el);
   qs("[data-add]", el).onclick = addHost;
+  const pickBtn = qs("[data-picking]", el);
+  pickBtn.onclick = () => { picking = !picking; sel.clear(); draw(); };
   qs("[data-f]", el).onchange = (e) => { filter = e.target.value; lsSet("pk95patch-hf", filter); draw(); };
   qs("[data-by]", el).onchange = (e) => { by = e.target.value; lsSet("pk95patch-hby", by); draw(); };
   qs("[data-group]", el).onchange = (e) => { group = e.target.value; draw(); };
@@ -102,25 +114,29 @@ PAGES["/hosts"] = async (el, token) => {
     const allShut = groups.every(shut), ca = qs("[data-collall]", el);
     qs("[data-count]", el).textContent = hosts.length ? `${list.length === hosts.length ? "" : `${list.length} von `}${plural(hosts.length, "Client", "Clients")}` : "";
     ca.hidden = !by || !list.length;
+    pickBtn.hidden = !list.length && !picking;
+    pickBtn.textContent = picking ? "Fertig" : "Auswählen";
+    pickBtn.setAttribute("aria-pressed", picking);
     ca.textContent = allShut ? "Alle Gruppen aufklappen" : "Alle Gruppen einklappen";
     ca.onclick = () => { groups.forEach((g) => (allShut ? coll.delete(by + ":" + g.key) : coll.add(by + ":" + g.key))); saveColl(); };
     const head = (k, label, cls = "") => `<th class="${cls}"${sort === k ? ` aria-sort="${k === "name" || k === "scanned" ? "ascending" : "descending"}"` : ""}><button type="button" data-pk-remote data-sort="${k}">${label}</button></th>`;
     keepView(box, () => {
       box.innerHTML = !hosts.length ? empty("Noch keine Clients", "Installiere den Agent oder füge einen Client per SSH hinzu.", `<a class="pk-btn" href="/agents" data-go>${icon("download")} Agent installieren</a>`, "server")
         : !list.length ? empty("Keine Treffer", "Such nach etwas anderem oder ändere den Filter.", "", "search")
-          : `<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr><th class="pa-pick"><input type="checkbox" data-all aria-label="Alle auswählen"></th>${head("name", "Client")}${head("urgency", "Zustand")}<th class="pk-col-1280">Richtlinie</th>${head("updates", "Updates", "pk-table__num")}${head("vulns", "Lücken", "pk-col-800")}<th class="pk-col-1280">Support</th>${head("scanned", "Geprüft", "pk-col-1440")}</tr></thead>
-            ${groups.map((g) => `<tbody>${by ? groupHead(g, !shut(g), sel) : ""}${shut(g) ? "" : g.hosts.map((h) => hostLine(h, by, sel)).join("")}</tbody>`).join("")}</table></div>`;
+          : `<div class="pk-tablewrap"><table class="pk-table pk-table--stack pk-table--even"><thead><tr>${picking ? `<th class="pa-pick"><input type="checkbox" data-all aria-label="Alle auswählen"></th>` : ""}${head("name", "Client")}${head("urgency", "Zustand")}<th class="pk-col-1280">Richtlinie</th>${head("updates", "Updates", "pk-table__num")}${head("vulns", "Lücken", "pk-col-800")}<th class="pk-col-1280">Support</th>${head("scanned", "Geprüft", "pk-col-1440")}</tr></thead>
+            ${groups.map((g) => `<tbody>${by ? groupHead(g, !shut(g), sel, picking) : ""}${shut(g) ? "" : g.hosts.map((h) => hostLine(h, by, sel, picking)).join("")}</tbody>`).join("")}</table></div>`;
     });
     if (!list.length) { drawBulk(); return; }
     const all = qs("[data-all]", box);
     // marks sets the boxes of all and of the groups: checked, or half when only some are chosen
-    const marks = () => [[all, list], ...qsa("[data-gsel]", box).map((c) => [c, groups.find((x) => x.key === c.dataset.gsel).hosts])].forEach(([c, hs]) => {
+    const marks = () => [...(all ? [[all, list]] : []), ...qsa("[data-gsel]", box).map((c) => [c, groups.find((x) => x.key === c.dataset.gsel).hosts])].forEach(([c, hs]) => {
       const n = hs.filter((h) => sel.has(h.id)).length;
       c.checked = n === hs.length; c.indeterminate = n > 0 && n < hs.length;
     });
     const set = (hs, on) => { hs.forEach((h) => (on ? sel.add(h.id) : sel.delete(h.id))); draw(); };
     marks();
-    all.onchange = () => set(list, all.checked);
+    if (all) all.onchange = () => set(list, all.checked);
+    qsa("[data-pickrow]", box).forEach((tr) => tr.onclick = (e) => { if (!e.target.closest("a, button, input")) qs("[data-sel]", tr).click(); });
     qsa("[data-sel]", box).forEach((c) => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); marks(); drawBulk(); });
     qsa("[data-gsel]", box).forEach((c) => c.onchange = () => set(groups.find((x) => x.key === c.dataset.gsel).hosts, c.checked));
     qsa("[data-gtog]", box).forEach((b) => b.onclick = () => { const k = by + ":" + b.dataset.gtog; coll.has(k) ? coll.delete(k) : coll.add(k); saveColl(); });

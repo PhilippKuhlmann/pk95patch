@@ -22,7 +22,6 @@
 .pa-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .pa-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; }
 .pa-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.pk .pa-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .pa-steps { display: grid; gap: 8px; padding-left: 20px; list-style: decimal; }
 .pa-tiles { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
 .pa-section { padding-top: var(--pk-space-3); border-top: 1px solid var(--pk-line); }
@@ -41,18 +40,20 @@ tr:is([data-href], [data-job]) { cursor: pointer; }
 .pk-table .pa-pick { width: 1%; }
 /* a column of text that would give way to its neighbours down to single letters */
 @media (min-width: 1280px) { .pk-table td.pa-wide { min-width: 150px; } }
+@media (min-width: 641px) { .pk-table td.pa-name { min-width: 136px; } }
 
 /* between phone and tablet long states break instead of widening the table */
 @media (min-width: 640px) and (max-width: 799px) { .pk-table .pk-badge { white-space: normal; } }
 
 /* rows under a heading, all with the columns of one table (missing block) */
-.pk-table .pa-group > * { padding-block: 8px; background: var(--pk-track); font-weight: 400; text-align: left; text-transform: none; }
 .pa-group__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.pa-group__row > * { min-width: 0; max-width: 100%; }
-.pa-group__row > .pk-link { text-align: left; white-space: normal; overflow-wrap: anywhere; display: inline-flex; align-items: center; gap: 6px; }
+.pa-group__row > * { min-width: 0; max-width: 100%; font-weight: 400; }
+.pa-group__row > :is(b, .pk-folder) { font-weight: 600; }
+/* the filters stand below the title and its button */
+.pk-panel__head > .pa-pickbtn + .pk-filters { flex-basis: 100%; }
 @media (max-width: 639px) {
-  .pk-table--stack tr.pa-group { display: flex; gap: 12px; background: var(--pk-track); }
-  .pk-table--stack tr.pa-group > td { flex: 1; min-width: 0; padding: 0; background: none; }
+  .pk-table--stack tr.pa-group { display: flex; gap: 12px; }
+  .pk-table--stack tr.pa-group > td { flex: 1; min-width: 0; padding: 0; }
   .pk-table--stack tr.pa-group > td.pa-pick { flex: none; width: auto; }
   /* the checkbox stands beside the name of the card */
   .pk-table--stack tr:not(.pa-group) > .pa-pick { position: absolute; top: 12px; left: 16px; width: auto; padding: 0; }

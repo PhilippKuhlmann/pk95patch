@@ -25,7 +25,7 @@ function plTable(list, open) {
   return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${th("Paket") + th("Version") + th("Änderung") + th("Uhrzeit")}</tr></thead>${plBlocks(list).map(([k, es]) => {
     const e = es[0], first = es[es.length - 1], all = open.has(k) || es.length <= PL_ROWS + 2;
     const when = e.since && !e.job_id ? `zwischen ${fmtTime(e.since, true)} und ${fmtTime(e.ts, true)}` : fmtTime(first.ts, true);
-    return `<tbody><tr class="pa-group"><td colspan="4"><span class="pa-group__row"><b>${esc(when)}</b>${tag(e.job_id ? "PK95 Patch" : "Extern")}<span class="pk-muted pk-break--any">${plWho(e)}</span>
+    return `<tbody><tr class="pa-group pk-table__folder"><td colspan="4"><span class="pa-group__row"><b>${esc(when)}</b>${tag(e.job_id ? "PK95 Patch" : "Extern")}<span class="pk-muted pk-break--any">${plWho(e)}</span>
       <span class="pk-muted">${plural(es.length, "Paket", "Pakete")}</span>${e.job_id ? `<button type="button" class="pk-link" data-job="${int(e.job_id)}">Protokoll</button>` : ""}</span></td></tr>
       ${(all ? es : es.slice(0, PL_ROWS)).map(row).join("")}${all ? "" : `<tr><td colspan="4"><button type="button" class="pk-link" data-plopen="${esc(k)}">${es.length - PL_ROWS} weitere anzeigen</button></td></tr>`}</tbody>`;
   }).join("")}</table></div>`;

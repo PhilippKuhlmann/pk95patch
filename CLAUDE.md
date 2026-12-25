@@ -172,8 +172,8 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   for the same destination (`cleanNotify`); Telegram chats need the page's code (`TelegramChatsWith`). The registry
   guard checks resolved addresses behind a proxy too. PVE plan facts: node lists must agree, online/QDevice = all
   members. The HTTP redirect port never serves the app. CI actions and base images are pinned by digest.
-- Overview (`PAGES["/"]` in `web/overview.js`): `openNotice` (the worst thing with the way to its fix), `openTiles` (key
-  figures, each a link), "Offene Punkte" – one line per client with the badge of the first entry of `OPEN` that fits
+- Overview (`PAGES["/"]` in `web/overview.js`): `openStats` (coloured cards: reachable, up to date),
+  `openOutlook` (vulnerabilities, support, restarts, next installation; each a link), "Offene Punkte" – one line per client with the badge of the first entry of `OPEN` that fits
   (`openRank`), filter `OPEN_FILTERS` –, then planned installations, last jobs and events. `updClass` = what a client has
   to install. `/api/overview` carries the events of the last 24 hours.
 - Important packages (`PAGES["/software"]`): one card per program in groups (`SWCAT`) with a bar of its versions by support
