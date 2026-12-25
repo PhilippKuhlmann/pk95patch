@@ -42,7 +42,7 @@ function openReasons(h) {
 // openStats: how many clients are reachable and up to date, each card leads to its clients.
 function openStats(o, on) {
   const t = o.totals || {}, n = (fn) => on.filter(fn).length;
-  const down = n(isDown), off = n((h) => h.state === "offline"), fresh = n((h) => h.state === "new"), sec = n((h) => h.security > 0), upd = n((h) => updClass(h) === "updates"), ok = n((h) => updClass(h) === "ok");
+  const down = n(HMATCH.error), off = n((h) => h.state === "offline"), fresh = n((h) => h.state === "new"), sec = n(HMATCH.security), upd = n(HMATCH.other), ok = n(HMATCH.ok);
   const stat = (t, ic, value, word, sub, href) => `<a class="${tone("pk-stat", value ? t : "")}" href="${href}" data-go data-pk-tip="${esc(sub)}">${icon(ic)}<b>${value}</b><span>${word}<small>${esc(sub)}</small></span></a>`;
   return `<div class="pk-stats">
     <section><h2>${plural(on.length, "Client", "Clients")}</h2><div>
@@ -50,7 +50,7 @@ function openStats(o, on) {
       ${stat("red", "power", down, down > off ? "Fehler" : "Offline", !down ? "keiner" : down === off ? "nicht erreichbar" : off ? `davon ${off} offline` : "Prüfung fehlgeschlagen", "/hosts?filter=error")}</div></section>
     <section><h2>Update-Stand</h2><div>
       ${stat("green", "check", ok, "Aktuell", "nichts offen", "/hosts?filter=ok")}
-      ${stat("yellow", "download", upd, "Updates", "ohne Sicherheit", "/hosts?filter=updates")}
+      ${stat("yellow", "download", upd, "Updates", "ohne Sicherheit", "/hosts?filter=other")}
       ${stat("red", "shield", sec, "Sicherheit", sec ? `${plural(int(t.sec_pkgs), "Paket", "Pakete")} offen` : "nichts offen", "/hosts?filter=security")}</div></section></div>`;
 }
 
@@ -58,14 +58,14 @@ function openStats(o, on) {
 function openOutlook(o, on) {
   const t = o.totals || {}, v = t.vulns || {}, up = o.upcoming || [];
   const crit = int(v.critical), high = int(v.high), noFix = int(v.open_critical) + int(v.open_high), un = on.filter(unassessed).length;
-  const eol = on.filter((h) => h.eol === "eol"), soon = on.filter((h) => h.eol === "soon"), boot = on.filter((h) => h.reboot && !h.rebooting);
+  const eol = on.filter(HMATCH.eol), soon = on.filter(HMATCH.soon), boot = on.filter(HMATCH.reboot);
   const next = up.filter((u) => u.start === up[0].start), names = (l) => l.map((h) => h.name).join(", ");
   const card = (t, ic, label, value, sub, href) => `<a class="${tone("pk-outlook__card", t)}" href="${href}" data-go data-pk-tip="${esc(sub)}">${icon(ic)}<span><small>${label}</small><b>${esc(value)}</b><small>${esc(sub)}</small></span></a>`;
   const rest = noFix ? `${noFix} ohne Fix` : un ? `${plural(un, "Client", "Clients")} nicht abgeglichen` : "in den wichtigen Paketen";
   return `<nav class="pk-outlook" aria-label="Lücken, Support, Neustarts und nächste Installation">
     ${card(crit || high ? "red" : "", "warn", "Lücken", crit ? `${crit} kritisch` : high ? `${high} hoch` : "Nichts behebbar", crit && high ? `${high} hohe, alle behebbar` : crit || high ? "alle per Update behebbar" : rest, "/vulns")}
     ${eol.length ? card("red", "clock", "Ohne Support", plural(eol.length, "Client", "Clients"), names(eol), "/hosts?filter=eol")
-      : card(soon.length ? "yellow" : "", "clock", "Support", soon.length ? "Endet bald" : "Alles unterstützt", soon.length ? names(soon) : "Systeme und Programme", "/hosts?filter=eol")}
+      : card(soon.length ? "yellow" : "", "clock", "Support", soon.length ? "Endet bald" : "Alles unterstützt", soon.length ? names(soon) : "Systeme und Programme", soon.length ? "/hosts?filter=soon" : "/hosts")}
     ${card(boot.length ? "yellow" : "", "power", "Neustart", boot.length ? plural(boot.length, "Client wartet", "Clients warten") : "Keiner wartet", boot.length ? names(boot) : "alle Updates wirken", "/hosts?filter=reboot")}
     ${card("", "calendar", "Nächste Installation", up.length ? fmtNext(up[0].start) : "Nichts geplant", up.length ? `${plural(next.reduce((a, u) => a + int(u.packages), 0), "Paket", "Pakete")} auf ${plural(next.length, "Client", "Clients")}` : int(t.auto) ? "keine fällig" : "alle auf „Nur melden“", "/calendar")}</nav>`;
 }
@@ -102,7 +102,7 @@ PAGES["/"] = async (el, token) => {
     const wait = hosts.filter((h) => !h.disabled && h.state === "new").length, off = hosts.length - on.length, un = on.filter(unassessed).length;
     const eol = on.some((h) => h.eol === "eol"), soon = on.filter((h) => h.eol === "soon").length;
     const sub = [`<span data-pk-tip="${esc(fmtTime(t.last_scan, true))}">Zuletzt geprüft ${esc(fmtAgo(t.last_scan))}</span>`, wait ? `${plural(wait, "Client", "Clients")} noch nicht geprüft` : "", off ? `${plural(off, "Client", "Clients")} deaktiviert` : "",
-      un ? `<a href="/vulns" data-go data-pk-tip="Ihre Sicherheitslücken sind nicht oder nicht ganz bekannt">${plural(un, "Client", "Clients")} nicht abgeglichen</a>` : "", eol && soon ? `<a href="/hosts?filter=eol" data-go>bei ${plural(soon, "Client", "Clients")} endet der Support bald</a>` : ""].filter(Boolean).join(" · ");
+      un ? `<a href="/vulns" data-go data-pk-tip="Ihre Sicherheitslücken sind nicht oder nicht ganz bekannt">${plural(un, "Client", "Clients")} nicht abgeglichen</a>` : "", eol && soon ? `<a href="/hosts?filter=soon" data-go>bei ${plural(soon, "Client", "Clients")} endet der Support bald</a>` : ""].filter(Boolean).join(" · ");
     // planned: one line per maintenance window and policy
     const wins = groupBy(o.upcoming || [], (u) => `${u.start}|${u.group}`);
     const jobs = [...(o.running || []), ...(o.recent || [])].slice(0, DASH_ROWS);
