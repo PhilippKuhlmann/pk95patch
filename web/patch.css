@@ -44,6 +44,8 @@ tr:is([data-href], [data-job]) { cursor: pointer; }
 
 /* between phone and tablet long states break instead of widening the table */
 @media (min-width: 640px) and (max-width: 799px) { .pk-table .pk-badge { white-space: normal; } }
+/* on very small phones "Nur noch Sicherheitsfixes" is wider than the column of values */
+@media (max-width: 639px) { .pk-kv .pk-badge { white-space: normal; } }
 
 /* rows under a heading, all with the columns of one table (missing block) */
 .pa-group__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

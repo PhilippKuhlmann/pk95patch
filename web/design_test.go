@@ -142,6 +142,41 @@ func TestOwnClassesHaveRules(t *testing.T) {
 }
 
 // index.html loads every script and style sheet, each with ?v= (replaced by the hash of all files).
+// TestHostFilters: every filter of the client list has a rule, and every link to one names a filter that exists.
+func TestHostFilters(t *testing.T) {
+	read := func(name string) string {
+		b, err := FS.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	hosts := read("hosts.js")
+	_, list, _ := strings.Cut(hosts, "const HFILTERS = [")
+	list, _, _ = strings.Cut(list, "\n")
+	_, rules, _ := strings.Cut(hosts, "const HMATCH = {")
+	rules, _, _ = strings.Cut(rules, "\n};")
+	known := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\["([a-z]+)", "`).FindAllStringSubmatch(list, -1) {
+		known[m[1]] = true
+		if m[1] != "all" && !strings.Contains(rules, "\n  "+m[1]+": ") {
+			t.Errorf("filter %q has no rule in HMATCH", m[1])
+		}
+	}
+	links := 0
+	for _, name := range []string{"app.js", "overview.js", "host.js", "software.js", "policies.js", "activity.js"} {
+		for _, m := range regexp.MustCompile(`/hosts\?filter=([a-z]+)`).FindAllStringSubmatch(read(name), -1) {
+			links++
+			if !known[m[1]] {
+				t.Errorf("%s links to the unknown filter %q", name, m[1])
+			}
+		}
+	}
+	if len(known) < 5 || links < 5 {
+		t.Fatalf("found only %d filters and %d links", len(known), links)
+	}
+}
+
 func TestIndexLoadsEverything(t *testing.T) {
 	index := read(t, "index.html")
 	for name := range ours(t) {
