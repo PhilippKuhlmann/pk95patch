@@ -667,12 +667,14 @@ func (s *Server) agents(w http.ResponseWriter, r *http.Request) {
 		for i := range list {
 			list[i].AgentVersion, list[i].LastSeen = s.Agents.Version(), time.Now().Unix()
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"server_url": p.ServerURL, "version": s.Agents.Version(), "binaries": bins, "agents": list, "auto_update": true})
+		writeJSON(w, http.StatusOK, map[string]any{"server_url": p.ServerURL, "version": s.Agents.Version(), "binaries": bins, "agents": list, "auto_update": true,
+			"uninstall": agentdist.UninstallCommand, "uninstall_windows": agentdist.UninstallCommandWindows})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"enroll_key": key, "server_url": p.ServerURL, "fingerprint": s.Opt.Fingerprint, "version": s.Agents.Version(),
 		"command": agentdist.Command(p, key, bins), "command_windows": agentdist.CommandWindows(p, key, bins), "binaries": bins, "agents": list,
+		"uninstall": agentdist.UninstallCommand, "uninstall_windows": agentdist.UninstallCommandWindows,
 		"insecure_url": p.ServerURL != "" && !model.SecureServer(p.ServerURL), // no install command without HTTPS
 		"auto_update":  !s.C.Settings().NoAgentUpdate,
 		"public_key":   s.C.Keys.Public, "key_fingerprint": sshx.Fingerprint(s.C.Keys.Public),
