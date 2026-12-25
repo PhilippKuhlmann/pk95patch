@@ -175,7 +175,7 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 - Overview (`PAGES["/"]` in `web/overview.js`): `openStats` (coloured cards: reachable, up to date),
   `openOutlook` (vulnerabilities, support, restarts, next installation; each a link), "Offene Punkte" – one line per client with the badge of the first entry of `OPEN` that fits
   (`openRank`), filter `OPEN_FILTERS` –, then planned installations, last jobs and events. `updClass` = what a client has
-  to install. `/api/overview` carries the events of the last 24 hours.
+  to install. The cards count with `HMATCH` (`web/hosts.js`), the rules of the filters they link to. `/api/overview` carries the events of the last 24 hours.
 - Important packages (`PAGES["/software"]`): one card per program in groups (`SWCAT`) with a bar of its versions by support
   state (`versionBar`); a chosen one (`?sw=`) shows them large with a legend and filters the installations with package and origin (`swPkgs`, `swOrigin`). "aktuell" only when apt holds nothing back: `SoftwareEntry.Kept`/`Holds` → `swUpdate` "zurückgehalten".
 - Package history (`internal/core/pkglog.go`, table `pkg_events`, `/api/hosts/{id}/changes`): scans and upgrades report `@@pkglog`

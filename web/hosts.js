@@ -1,11 +1,24 @@
 // The list of clients: filter, group, sort, choose several and do something with them.
 "use strict";
 
-const HFILTERS = [["all", "Alle Zustände"], ["todo", "Handlungsbedarf"], ["security", "Sicherheitsupdates"], ["updates", "Mit Updates"], ["ok", "Aktuell"], ["vulns", "Kritische und hohe Lücken"], ["eol", "Support-Ende"], ["reboot", "Neustart nötig"], ["error", "Fehler oder offline"]];
+const HFILTERS = [["all", "Alle Zustände"], ["todo", "Handlungsbedarf"], ["security", "Sicherheitsupdates"], ["updates", "Mit Updates"], ["other", "Updates ohne Sicherheit"], ["ok", "Aktuell"], ["vulns", "Kritische und hohe Lücken"], ["eol", "Ohne Support"], ["soon", "Support endet bald"], ["reboot", "Neustart nötig"], ["error", "Fehler oder offline"]];
 const needsAttention = (h) => !h.disabled && (isDown(h) || ["security", "eol"].includes(h.state) || h.reboot || h.eol === "eol" || int(h.vulns.critical) > 0);
-const hostMatches = (h, f) => f === "all" || (f === "todo" ? needsAttention(h) :
-  f === "security" ? h.security > 0 : f === "updates" ? h.updates > 0 : f === "ok" ? !h.disabled && updClass(h) === "ok" : f === "reboot" ? h.reboot : f === "error" ? !h.disabled && isDown(h) :
-  f === "vulns" ? int(h.vulns.critical) + int(h.vulns.high) > 0 : f === "eol" ? !!h.eol : true);
+// hostMatches is the rule of a filter. The cards of the overview count with it too, so that a card and the list
+// behind it always agree; a disabled client is only in the filters that no card leads to.
+const HMATCH = {
+  __proto__: null,
+  todo: needsAttention,
+  updates: (h) => h.updates > 0,
+  vulns: (h) => int(h.vulns.critical) + int(h.vulns.high) > 0,
+  security: (h) => !h.disabled && h.security > 0,
+  other: (h) => !h.disabled && updClass(h) === "updates",
+  ok: (h) => !h.disabled && updClass(h) === "ok",
+  eol: (h) => !h.disabled && h.eol === "eol",
+  soon: (h) => !h.disabled && h.eol === "soon",
+  reboot: (h) => !h.disabled && h.reboot && !h.rebooting,
+  error: (h) => !h.disabled && isDown(h),
+};
+const hostMatches = (h, f) => !HMATCH[f] || HMATCH[f](h);
 const hRank = (h) => h.disabled ? HRANK.disabled : isDown(h) ? HRANK.error : HRANK[h.state] || 0;
 const hostOrder = (a, b) => hRank(b) - hRank(a) || int(b.vulns.critical) - int(a.vulns.critical) || int(b.vulns.high) - int(a.vulns.high) || byName(a, b);
 
