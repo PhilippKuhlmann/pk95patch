@@ -35,7 +35,7 @@ async function updatePanel(box, alive) {
         ${i.available && (i.helper || !setup) ? `<button class="pk-btn" type="button" data-upd-install${i.can_install ? "" : " disabled"}>${icon("download")} Version ${esc(i.latest)} installieren</button>` : ""}</div></div>`)
       + (i.source ? panel("Automatik", `<div>${setting("Alle 12 Stunden nach neuen Versionen sehen", "Übertragen wird nur die Versionsnummer, an GitHub. Ruht, solange der Abgleich mit OSV.dev und endoflife.date abgeschaltet ist.", switchBtn('data-sw="auto_check"', i.auto_check, "Alle 12 Stunden nach neuen Versionen sehen"))}
         ${i.helper ? setting("Neue Versionen automatisch installieren", "Der Server startet dabei neu und ist etwa eine halbe Minute nicht erreichbar. Startet die neue Version nicht, kommt die bisherige zurück.", switchBtn('data-sw="auto_install"', i.auto_install, "Neue Versionen automatisch installieren")) : ""}
-        ${i.helper && i.auto_install ? `${setting("Täglich ab", "Zwei Stunden lang. Laufende Aufträge, ein laufender Proxmox-Patchplan und Sperrzeiten für alle Richtlinien gehen vor, dann klappt es am nächsten Tag.", `<input type="time" class="pk-input pa-time" data-auto-start value="${esc(i.auto_start)}" aria-label="Täglich ab">`)}
+        ${i.helper && i.auto_install ? `${setting("Täglich ab", "Zwei Stunden lang. Laufende Aufträge, ein laufender Proxmox-Patchplan und Sperrzeiten für alle Richtlinien gehen vor, dann klappt es am nächsten Tag.", `<span class="pa-time"><input type="time" class="pk-input" data-auto-start value="${esc(i.auto_start)}" aria-label="Täglich ab"></span>`)}
           ${i.auto_check ? "" : callout("yellow", "Pausiert", "Ohne die regelmäßige Suche nach neuen Versionen wird nichts automatisch installiert.")}
           ${i.auto_held ? callout("yellow", `Version ${i.latest} wird nicht noch einmal automatisch versucht`, "Der letzte Versuch ist fehlgeschlagen. Du kannst sie oben von Hand installieren, sonst geht es mit der nächsten Version weiter.") : ""}` : ""}</div>`) : ""); });
     const ib = qs("[data-upd-install]", box);
@@ -49,13 +49,18 @@ async function updatePanel(box, alive) {
       info = await PUT("/api/update", key === "auto_install" ? { auto_install: on, auto_start: info.auto_start } : { auto_check: on });
       setTimeout(draw);
     }, "Gespeichert."));
-    // the time is saved when the field is left: "change" comes with every digit
-    const at = qs("[data-auto-start]", box);
-    if (at) at.addEventListener("focusout", () => setTimeout(() => {
-      if (!at.isConnected || (at.parentElement.contains(document.activeElement))) return;
+    // The time is saved when the field is left or its clock closes. The kit puts a text field, a button and
+    // the clock around the input, so the events are caught at the frame ("toggle" does not bubble).
+    const at = qs("[data-auto-start]", box), frame = at && at.closest(".pa-time");
+    let saving = false; // a click beside the clock leaves the field and closes the clock
+    const saveTime = (left) => setTimeout(() => {
+      if (saving || !at.isConnected || qs(":popover-open", frame) || (left && frame.contains(document.activeElement))) return;
       if (!at.value) at.value = info.auto_start;
-      if (at.value !== info.auto_start) run(null, async () => { try { info = await PUT("/api/update", { auto_start: at.value }); } finally { at.value = info.auto_start; } }, "Gespeichert.");
-    }));
+      if (at.value === info.auto_start) return;
+      saving = true;
+      run(null, async () => { try { info = await PUT("/api/update", { auto_start: at.value }); } finally { saving = false; at.value = info.auto_start; } }, "Gespeichert.");
+    });
+    if (at) { frame.addEventListener("focusout", () => saveTime(true)); frame.addEventListener("toggle", (e) => { if (e.newState === "closed") saveTime(false); }, true); }
   };
   const poll = () => {
     if (polling) return;
