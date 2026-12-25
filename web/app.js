@@ -209,7 +209,7 @@ function shell() {
         ${themeBtn()}
         <details class="pk-menu"><summary class="pk-user"><span class="pk-avatar" aria-hidden="true">${esc((state.user || "?").slice(0, 2).toUpperCase())}</span><span class="pk-only-large">${esc(state.user)}</span></summary>
           <div class="pk-menu__box"><p><b>${esc(state.user)}</b></p>
-            <a href="/settings/account" data-go>${icon("key")} Passwort und Passkeys</a><hr>
+            <a href="/settings/account" data-go>${icon("user")} Mein Konto</a><hr>
             <button type="button" data-logout>${icon("logout")} Abmelden</button></div></details>
       </div>
     </header>
