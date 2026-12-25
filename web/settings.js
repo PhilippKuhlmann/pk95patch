@@ -85,7 +85,7 @@ async function updatePanel(box, alive) {
 }
 
 // ---------- settings ----------
-const SET_TABS = [["", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["account", "Anmeldung", "user"], ["system", "System", "server"]];
+const SET_TABS = [["", "Allgemein", "cog"], ["update", "Aktualisierung", "download"], ["system", "System", "server"], ["account", "Anmeldung", "user"]];
 const SET_PAGES = {};
 
 PAGES["/settings"] = async (el, token) => {
@@ -93,7 +93,7 @@ PAGES["/settings"] = async (el, token) => {
   if (location.hash === "#update" && location.pathname === "/settings") history.replaceState({}, "", "/settings/update");
   const cur = tabOf("/settings", SET_TABS), r = await GET("/api/settings");
   if (token !== pageToken) return;
-  el.innerHTML = pageHead("Einstellungen") + linkTabs("/settings", SET_TABS, cur, "Bereiche der Einstellungen") + `<div class="pk-stack pk-narrow" data-body></div>`;
+  el.innerHTML = pageHead("Einstellungen") + linkTabs("/settings", SET_TABS, cur, "Bereiche der Einstellungen") + `<div class="pk-stack" data-body></div>`;
   GET("/api/update").then((u) => { const t = qs('[data-tab="update"]', el); if (t && u.available) t.insertAdjacentHTML("beforeend", ' <span class="pk-count pa-count--yellow" aria-label="Update verfügbar">1</span>'); }).catch(() => {});
   await SET_PAGES[cur](qs("[data-body]", el), r, token);
 };
@@ -187,7 +187,7 @@ PAGES["/notifications"] = async (el, token) => {
   const cur = tabOf("/notifications", NOTIFY_TABS), r = await GET("/api/settings");
   if (token !== pageToken) return;
   el.innerHTML = pageHead("Benachrichtigungen", "Was innerhalb von 30 Sekunden anfällt, kommt als eine Nachricht, nach einem Wartungsfenster also keine Flut.")
-    + linkTabs("/notifications", NOTIFY_TABS, cur, "Bereiche der Benachrichtigungen") + `<div class="pk-stack pk-narrow" data-body></div>`;
+    + linkTabs("/notifications", NOTIFY_TABS, cur, "Bereiche der Benachrichtigungen") + `<div class="pk-stack" data-body></div>`;
   const n = r.settings.notify || {};
   // every tab saves the whole notification settings: its own fields over the stored ones
   // (empty secrets stay unchanged as long as the destination does)
