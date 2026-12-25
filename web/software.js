@@ -5,11 +5,11 @@
 // ---------- cells ----------
 // swUpdate: the update of an installation. Without an installable update it is only current when apt holds nothing back
 // (kept: its packages held back, holds: the packages on hold on the client).
-const swUpdate = (e, kept, holds) => e.upgrade ? `${pill(e.security ? "Sicherheit" : "Update verfügbar", "yellow")}<small class="pk-mono pk-break--any">${esc(e.upgrade)}</small>`
-  : (kept || []).length ? `${tipped(pill("Zurückgehalten", "yellow"), `Es gibt ein Update für ${kept.join(", ")}, apt installiert es aber nicht.${(holds || []).length ? ` Auf dem Client gesperrt (apt-mark hold): ${holds.join(", ")}` : " Es braucht neue Abhängigkeiten oder eine Paketentfernung."}`)}${(holds || []).length ? `<small>${esc(holds.join(", "))} gesperrt</small>` : ""}`
+const swUpdate = (e, kept, holds) => e.upgrade ? `${pill(e.security ? "Sicherheit" : "Update verfügbar", "yellow")}${line(e.upgrade, "pk-mono pa-full")}`
+  : (kept || []).length ? `${tipped(pill("Zurückgehalten", "yellow"), `Es gibt ein Update für ${kept.join(", ")}, apt installiert es aber nicht.${(holds || []).length ? ` Auf dem Client gesperrt (apt-mark hold): ${holds.join(", ")}` : " Es braucht neue Abhängigkeiten oder eine Paketentfernung."}`)}${(holds || []).length ? line(`${holds.join(", ")} gesperrt`, "pa-full") : ""}`
   : '<span class="pk-muted">aktuell</span>';
 const swVulnCell = (e, assessed) => e.id === "kernel" ? '<span class="pk-muted" data-pk-tip="Für den Kernel gibt es tausende Einträge. Maßgeblich sind seine Sicherheitsupdates.">über Kernel-Updates</span>'
-  : e.category === "Web-Anwendung" ? '<span class="pk-muted" data-pk-tip="Für WordPress und Nextcloud fragt PK95 Patch keine Schwachstellen-Datenbank ab. Maßgeblich sind Version und Support.">nicht abgefragt</span>' : vulnInfo(swVulns(e), assessed);
+  : e.category === "Web-Anwendung" ? '<span class="pk-muted" data-pk-tip="Für WordPress und Nextcloud fragt PK95 Patch keine Schwachstellen-Datenbank ab. Maßgeblich sind Version und Support.">nicht abgefragt</span>' : vulnCell({ vulns: swVulns(e), assessed });
 const extLink = (url, text) => `<a class="pk-mono" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
 
 function riskNote(rk) {
@@ -184,9 +184,9 @@ PAGES["/software"] = async (el, token) => {
   };
   const row = (e) => {
     const tab = e.path || e.id === "aio" ? "apps" : "software";
-    return `<tr data-href="${esc(hostHref(e.host_id, tab))}"><td class="pk-break--any">${hostLink(e.host_id, e.host, tab)}<small>${esc(osShort({ os: e.host_os }))}</small>${e.path ? `<small class="pk-mono">${esc(e.path)}</small>` : ""}</td>
-      ${sw ? "" : `<td data-label="Programm" class="pk-break--any"><a href="/software?sw=${enc(e.id)}" data-go>${esc(e.name)}</a></td>`}
-      <td data-label="Version" class="pk-mono pk-break--any" data-pk-tip="Paket: ${esc(e.version)}${(e.packages || []).length ? ` (${esc(e.packages.join(", "))})` : ""}">${esc(swVersion(e))}${sw ? `<small>${esc([swPkgs(e), swOrigin(e)].filter(Boolean).join(" · "))}</small>` : ""}</td>
+    return `<tr data-href="${esc(hostHref(e.host_id, tab))}"><td class="pk-break--any"><span class="pk-clamp pk-clamp--1 pa-full" data-pk-tip="${esc(e.host)}">${hostLink(e.host_id, e.host, tab)}</span>${line([osShort({ os: e.host_os }), e.path].filter(Boolean).join(" · "), "pa-full")}</td>
+      ${sw ? "" : `<td data-label="Programm" class="pk-break--any"><a class="pk-clamp pa-full" href="/software?sw=${enc(e.id)}" data-go>${esc(e.name)}</a></td>`}
+      <td data-label="Version" class="pk-mono pk-break--any" data-pk-tip="Paket: ${esc(e.version)}${(e.packages || []).length ? ` (${esc(e.packages.join(", "))})` : ""}"><span class="pk-clamp pk-clamp--1 pa-full">${esc(swVersion(e))}</span>${sw ? line([swPkgs(e), swOrigin(e)].filter(Boolean).join(" · "), "pa-full") : ""}</td>
       <td data-label="Update" class="pk-break--any" data-value="${e.security ? 0 : e.upgrade ? 1 : (e.kept || []).length ? 2 : 3}">${swUpdate(e, e.kept, e.holds)}</td>
       <td data-label="Support" data-value="${9 - SWSUP[swSup(e)][0]}">${eolPill(e.eol)}${eolSub(e.eol)}</td>
       <td data-label="Lücken" class="pk-col-1280" data-value="${vulnSort(swVulns(e))}">${swVulnCell(e, e.assessed)}</td></tr>`;
@@ -208,7 +208,7 @@ PAGES["/software"] = async (el, token) => {
       .sort((a, b) => a.name.localeCompare(b.name, "de") || byVersion(swVersion(a), swVersion(b)) || a.host.localeCompare(b.host, "de", { numeric: true }));
     redraw(qs("[data-list]", el), !all.length ? empty("Noch nichts erkannt", "Sobald Clients geprüft sind, erscheinen hier PHP, MySQL, Nginx, Apache und mehr mit Version, Support-Ende und Sicherheitslücken.", "", "box")
       : !list.length ? (find ? empty("Keine Treffer", "Such nach etwas anderem oder ändere den Filter.", "", "search") : empty("Nichts zu tun", "Für diese Auswahl gibt es keinen Handlungsbedarf.", "", "check"))
-        : tableWrap(sortTh("Client") + (sw ? "" : sortTh("Programm")) + sortTh("Version") + sortTh("Update") + sortTh("Support") + sortTh("Lücken", "pk-col-1280"), list.map(row).join("")));
+        : tableWrap(sortTh("Client") + (sw ? "" : sortTh("Programm")) + sortTh("Version") + sortTh("Update") + sortTh("Support") + sortTh("Lücken", "pk-col-1280"), list.map(row).join(""), "pk-table--even pa-soft"));
     qs("[data-count]", el).textContent = `${list.length === base.length ? "" : `${list.length} von `}${plural(base.length, "Installation", "Installationen")}`;
   };
   const load = async () => { const r = await GET("/api/software"); if (token !== pageToken) return; data = r; draw(); };
@@ -225,10 +225,10 @@ function fixedCell(v) {
   const hs = v.hosts || [], fixes = [...new Set(hs.map((h) => h.fixed).filter(Boolean))], open = hs.filter((h) => !h.fixed).length;
   if (!fixes.length) return '<span class="pk-muted">noch kein Fix</span>';
   const ready = hs.filter((h) => h.fixed && h.upgrade).length;
-  const sub = `${ready ? `<small>Update bereit auf ${ready} von ${hs.length}</small>` : ""}${open ? `<small>${open} ohne Fix</small>` : ""}`;
-  return (fixes.length === 1 ? `<span class="pk-mono">${esc(fixes[0])}</span>` : tipped("je nach System", hs.map((h) => `${h.host}: ${h.fixed || "noch kein Fix"}`).join("\n"))) + sub;
+  const sub = line([ready ? `${ready} von ${hs.length} bereit` : "", open ? `${open} ohne Fix` : ""].filter(Boolean).join(", "), "pa-full");
+  return (fixes.length === 1 ? `<span class="pk-mono pk-clamp pk-clamp--1 pa-full" data-pk-tip="${esc(fixes[0])}">${esc(fixes[0])}</span>` : tipped("je nach System", hs.map((h) => `${h.host}: ${h.fixed || "noch kein Fix"}`).join("\n"))) + sub;
 }
-const VULN_ROWS = 500, VULN_HOSTS = 6;
+const VULN_ROWS = 500, VULN_HOSTS = 3;
 
 PAGES["/vulns"] = async (el, token) => {
   let sev = lsGet("pk95patch-vsev") || "high", fix = lsGet("pk95patch-vfix") !== "0" ? "1" : "0", q = new URLSearchParams(location.search).get("q") || "";
@@ -254,12 +254,12 @@ PAGES["/vulns"] = async (el, token) => {
       : !list.length ? empty("Keine Treffer", "Such nach etwas anderem oder ändere den Filter.", "", "search")
         : tableWrap(sortTh("Lücke") + sortTh("Schwere") + sortTh("Software") + sortTh("Betroffene Clients") + th("Behoben in", "pk-col-800"), list.slice(0, VULN_ROWS).map((v) => {
           const hs = v.hosts || [], more = !open.has(v.id) && hs.length > VULN_HOSTS + 1;
-          return `<tr><td class="pk-break--any">${extLink(v.url, v.id)}<small>${esc(v.summary || "")}</small></td>
+          return `<tr><td class="pk-break--any">${extLink(v.url, v.id)}${line(v.summary, "pa-full")}</td>
             <td data-label="Schwere" data-value="${9 - (SRANK[v.severity] || 0) - (Number(v.score) || 0) / 100}">${sevPill(v.severity, v.score)}</td>
-            <td data-label="Software" class="pk-break--any">${esc(v.software)}</td>
+            <td data-label="Software"><span class="pk-clamp pa-full" data-pk-tip="${esc(v.software)}">${esc(v.software)}</span></td>
             <td data-label="Clients" class="pk-break--any" data-value="${9999 - hs.length}">${(more ? hs.slice(0, VULN_HOSTS) : hs).map(chip).join(", ")}${more ? ` <button class="pk-link" type="button" data-more="${esc(v.id)}">und ${hs.length - VULN_HOSTS} weitere</button>` : ""}</td>
             <td data-label="Behoben in" class="pk-break--any pk-col-800">${fixedCell(v)}</td></tr>`;
-        }).join("")));
+        }).join(""), "pk-table--even pa-vulns"));
     qsa("[data-more]", el).forEach((b) => b.onclick = () => { open.add(b.dataset.more); draw(); });
     qs("[data-count]", el).textContent = `${list.length > VULN_ROWS ? `Die ersten ${VULN_ROWS} von ${list.length}` : plural(list.length, "Lücke", "Lücken")}. Quelle: OSV.dev (Debian Security Tracker, Ubuntu CVE Tracker, Rocky- und Alma-Advisories), Schwere nach CVSS v3, sonst v4.`;
   };

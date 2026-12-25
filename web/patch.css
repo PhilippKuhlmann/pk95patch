@@ -17,6 +17,10 @@
 /* names of any length stay inside their box; in tables pk-break--any does it */
 .pk :is(.pk-note, .pk-list, .pk-pagehead, .pk-pad, .pk-panel__title, .pk-dialog__title, .pk-dialog__body, .pa-section, .pk-kv dd) { overflow-wrap: anywhere; }
 .pa-red, .pk .pa-red { color: var(--pk-red-text); }
+/* cut to one line in the table, whole on the card of a phone, which has no hint to point at */
+@media (max-width: 640px) { .pk-table .pa-full.pk-clamp { display: block; } }
+@media (min-width: 641px) { .pa-vulns td[data-label="Clients"] { min-width: 190px; } .pk .pa-vulns td[data-label="Software"] { min-width: 100px; }
+  .pk .pa-soft td[data-label] { min-width: 0; } .pk .pa-soft td:first-child { min-width: 110px; } .pk .pa-soft td[data-label="Programm"] { min-width: 100px; } .pa-soft .pk-badge { white-space: nowrap; } }
 .pa-yellow, .pk .pa-yellow { color: var(--pk-yellow-text); }
 .pk b.pa-inline { display: inline; }
 .pa-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -79,3 +83,4 @@ tr:is([data-href], [data-job]) { cursor: pointer; }
 /* checkboxes in a row or in columns (missing block) */
 .pa-days { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .pa-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 8px 16px; max-height: 260px; padding: 12px; overflow-y: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); }
+@media (min-width: 641px) { .pa-full.pk-clamp--1 { word-break: break-all; } } /* cut inside a word, not already before it */

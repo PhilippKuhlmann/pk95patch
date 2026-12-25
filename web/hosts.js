@@ -55,8 +55,8 @@ const line = (text, cls = "") => text ? `<small class="pk-clamp pk-clamp--1${cls
 // vulnCell: the worst findings an update closes as a badge, everything else in the line below
 function vulnCell(h) {
   const v = h.vulns, crit = int(v.critical), high = int(v.high), rest = int(v.medium) + int(v.low) + int(v.unknown), noFix = int(v.open_critical) + int(v.open_high);
-  const top = crit ? pill(`${crit} kritisch`, "red") : high ? pill(`${high} hoch`, "red") : rest ? pill(`${rest} niedriger`) : `<span class="pk-muted">${h.assessed ? "keine behebbaren" : "nicht abgeglichen"}</span>`;
-  const more = [crit && high ? `${high} hoch` : "", (crit || high) && rest ? `${rest} weitere` : "", noFix ? `${noFix} ohne Fix` : "", !h.assessed && (crit || high || rest) ? "nicht abgeglichen" : ""].filter(Boolean).join(", ");
+  const top = crit ? pill(`${crit} kritisch`, "red") : high ? pill(`${high} hoch`, "red") : rest ? pill(`${rest} niedriger`) : `<span class="pk-muted">${!h.assessed ? "nicht abgeglichen" : noFix ? `${noFix} ohne Fix` : "keine behebbaren"}</span>`;
+  const more = [crit && high ? `${high} hoch` : "", (crit || high) && rest ? `${rest} weitere` : "", noFix && (crit || high || rest || !h.assessed) ? `${noFix} ohne Fix` : "", !h.assessed && (crit || high || rest) ? "nicht abgeglichen" : ""].filter(Boolean).join(", ");
   return `<div${h.assessed ? ` data-pk-tip="${esc(vulnTip(v))}"` : ""}>${top}${more ? `<small class="pk-clamp pk-clamp--1">${esc(more)}</small>` : ""}</div>`;
 }
 const supportCell = (h) => !h.eol ? (h.scanned ? '<span class="pk-muted">in Ordnung</span>' : NONE)
