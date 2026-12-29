@@ -205,11 +205,76 @@ func (c *Core) BlockViews() []BlockView {
 	return out
 }
 
-// BlockRef points from a blocked update to its block (HostDetail.Blocked).
+// BlockRef points from a blocked update to its block (HostDetail.Blocked), or from an installed
+// one to the blocks that keep it from other clients.
 type BlockRef struct {
 	ID    string `json:"id"`
 	Text  string `json:"text"`
 	Until int64  `json:"until,omitempty"`
+	// Scope and ScopeName (installed updates only): the widest block, and what all of them cover.
+	Scope     string `json:"scope,omitempty"`
+	ScopeName string `json:"scope_name,omitempty"`
+}
+
+// InstalledBlock tells whether the version of a package that is installed somewhere is blocked, for
+// whichever clients. A block for all clients wins; else the names of all scopes are listed.
+func (c *Core) InstalledBlock(blocks []model.Block, name, version string) *BlockRef {
+	var ref *BlockRef
+	var scopes []string
+	for _, b := range blocks {
+		if !hostscript.BlockMatches(b.Pattern, b.Version, name, version) {
+			continue
+		}
+		r := &BlockRef{ID: b.ID, Text: blockText(b), Until: b.Until, Scope: b.Scope, ScopeName: blockScopeName(c, b)}
+		if b.Scope == model.BlockAll {
+			return r
+		}
+		if ref == nil || ref.Scope == model.BlockHost && b.Scope == model.BlockGroup {
+			ref = r
+		}
+		if !slices.Contains(scopes, r.ScopeName) {
+			scopes = append(scopes, r.ScopeName)
+		}
+	}
+	if ref != nil {
+		ref.ScopeName = strings.Join(scopes, ", ")
+	}
+	return ref
+}
+
+// JobView is a job for the UI: with what blocking its installed packages needs.
+type JobView struct {
+	model.Job
+	Windows bool                `json:"windows,omitempty"`
+	Blocked map[string]BlockRef `json:"blocked,omitempty"` // package name → block of the installed version
+}
+
+// JobView loads a job with the blocks of the packages it installed.
+func (c *Core) JobView(id int64) (JobView, error) {
+	j, err := c.St.Job(id)
+	v := JobView{Job: j}
+	if err != nil || len(j.Changes) == 0 || j.Kind != model.JobUpgrade && j.Kind != model.JobRelease {
+		return v, err
+	}
+	v.Windows = c.State(j.HostID).Inv.OS.ID == "windows"
+	blocks := c.Blocks()
+	for _, ch := range j.Changes {
+		if b := c.InstalledBlock(blocks, ch.Name, ch.To); b != nil && ch.To != "" {
+			if v.Blocked == nil {
+				v.Blocked = map[string]BlockRef{}
+			}
+			v.Blocked[ch.Name] = *b
+		}
+	}
+	return v, nil
+}
+
+// currentBlocks gives an upgrade job the blocks of this moment when it is handed out: it may have
+// waited since before somebody blocked (or released) an update.
+func (c *Core) currentBlocks(h model.Host, j *model.Job) {
+	if j.Kind == model.JobUpgrade {
+		j.Params.Block = blockSpecs(c.blocksFor(h))
+	}
 }
 
 // blockedUpdates maps the blocked updates of a host to their block.

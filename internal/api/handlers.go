@@ -504,7 +504,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	j, err := s.C.St.Job(id)
+	j, err := s.C.JobView(id)
 	if err != nil {
 		fail(w, err)
 		return

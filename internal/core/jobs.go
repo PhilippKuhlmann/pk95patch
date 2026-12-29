@@ -159,6 +159,7 @@ func (c *Core) runLocal(hostID string) {
 			c.mu.Unlock()
 			return
 		}
+		c.currentBlocks(h, &j)
 		c.execLocal(h, j)
 	}
 }
@@ -409,6 +410,7 @@ func (c *Core) AgentPoll(ctx context.Context, hostID string, wait time.Duration)
 					_ = c.St.RequeueJob(j.ID)
 					return model.AgentJob{}, nil
 				}
+				c.currentBlocks(h, &j)
 				return model.AgentJob{ID: j.ID, Kind: j.Kind, Params: j.Params, Timeout: hostscript.Timeout(j.Kind)}, nil
 			}
 		}

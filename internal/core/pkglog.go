@@ -264,6 +264,8 @@ type PkgHistory struct {
 	More   bool             `json:"more"`
 	Own    int              `json:"own"`   // changes PK95 Patch made (with the search, without the page)
 	Other  int              `json:"other"` // changes of others
+	// Blocked: the installed versions an update block keeps from (other) clients, by event id.
+	Blocked map[int64]BlockRef `json:"blocked,omitempty"`
 }
 
 // PkgHistory lists the package changes of a host, newest first.
@@ -283,6 +285,17 @@ func (c *Core) PkgHistory(f store.PkgFilter) (PkgHistory, error) {
 	}
 	if len(h.Events) > limit {
 		h.Events, h.More = h.Events[:limit], true
+	}
+	if blocks := c.Blocks(); len(blocks) > 0 {
+		h.Blocked = map[int64]BlockRef{}
+		for _, e := range h.Events {
+			if e.Action == "remove" {
+				continue
+			}
+			if b := c.InstalledBlock(blocks, e.Name, e.To); b != nil {
+				h.Blocked[e.ID] = *b
+			}
+		}
 	}
 	h.Own, h.Other, err = c.St.CountPkgEvents(f)
 	return h, err

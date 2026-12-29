@@ -1107,6 +1107,83 @@ func TestBlocks(t *testing.T) {
 	}
 }
 
+// An update that is installed already can be blocked too: the history and the job show it, whatever
+// the block covers, and removed packages are left alone.
+func TestBlockInstalled(t *testing.T) {
+	fake.JobDelay = 0
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.Local)
+	c := newCore(t, now)
+	if err := fake.Setup(c); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, c)
+	web01 := hostByName(t, c, "web01")
+	j, err := c.Enqueue(web01.ID, model.JobUpgrade, model.JobParams{Mode: model.ModePackages, Packages: []string{"php8.2-fpm"}}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, c)
+	v, err := c.JobView(j.ID)
+	if err != nil || len(v.Changes) == 0 || len(v.Blocked) != 0 || v.Windows {
+		t.Fatalf("job = %+v (%v)", v, err)
+	}
+	ch := v.Changes[0]
+	save := func(b model.Block) {
+		t.Helper()
+		if _, errs, err := c.SaveBlock(b, "test"); err != nil || len(errs) > 0 {
+			t.Fatal(err, errs)
+		}
+	}
+	save(model.Block{Pattern: ch.Name, Version: ch.To, Scope: model.BlockHost, Target: web01.ID})
+	save(model.Block{Pattern: ch.Name, Version: ch.To, Scope: model.BlockGroup, Target: web01.GroupID})
+	v, _ = c.JobView(j.ID)
+	if b := v.Blocked[ch.Name]; b.Scope != model.BlockGroup || !strings.Contains(b.ScopeName, "Richtlinie Webserver") || !strings.Contains(b.ScopeName, "web01") {
+		t.Errorf("policy and client: %+v", b)
+	}
+	save(model.Block{Pattern: ch.Name, Version: ch.To, Scope: model.BlockAll})
+	v, _ = c.JobView(j.ID)
+	if b := v.Blocked[ch.Name]; b.Scope != model.BlockAll || b.ScopeName != "Alle Clients" {
+		t.Errorf("all clients: %+v", b)
+	}
+	h, err := c.PkgHistory(store.PkgFilter{HostID: web01.ID, Query: ch.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, e := range h.Events {
+		b, ok := h.Blocked[e.ID]
+		if want := e.Name == ch.Name && e.To == ch.To && e.Action != "remove"; ok != want {
+			t.Errorf("%s %s %s: blocked %v", e.Action, e.Name, e.To, b)
+		} else if want {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the installation is not in the history: %+v", h.Events)
+	}
+	// Windows: a KB has no version, a block without one covers it
+	if c.InstalledBlock([]model.Block{{Pattern: "KB5048667", Scope: model.BlockAll}}, "KB5048667", "installiert") == nil ||
+		c.InstalledBlock([]model.Block{{Pattern: "openssl", Version: "3.0.7-27.el9", Scope: model.BlockAll}}, "openssl", "1:3.0.7-27.el9_4") == nil {
+		t.Error("KB or el9_4 not covered")
+	}
+}
+
+// A job that waits for its client gets the blocks of the moment it is handed out.
+func TestBlockWaitingJob(t *testing.T) {
+	c := newCore(t, time.Date(2026, 11, 21, 12, 0, 0, 0, time.Local))
+	id := agentHost(t, c, "late", "", "")
+	if _, err := c.Enqueue(id, model.JobUpgrade, model.JobParams{Mode: model.ModeAll, Block: []string{"curl@"}}, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, errs, err := c.SaveBlock(model.Block{Pattern: "openssl", Version: "3.0.15", Scope: model.BlockAll}, "test"); err != nil || len(errs) > 0 {
+		t.Fatal(err, errs)
+	}
+	j, err := c.AgentPoll(context.Background(), id, time.Second)
+	if err != nil || j.Kind != model.JobUpgrade || !slices.Equal(j.Params.Block, []string{"openssl@3.0.15"}) {
+		t.Errorf("job = %+v (%v)", j, err)
+	}
+}
+
 // A freeze period stops policy installs (and moves the next window behind it).
 func TestFreeze(t *testing.T) {
 	fake.JobDelay = 0
