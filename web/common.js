@@ -148,7 +148,7 @@ async function jobDialog(id, after = refreshPage) {
       return;
     }
     if (!d.open) return;
-    const active = j.state === "queued" || j.state === "running", app = j.kind === "app", ch = j.changes || [], scope = jobScope(j);
+    const active = j.state === "queued" || j.state === "running", app = j.kind === "app", ch = j.changes || [], scope = jobScope(j), blocked = j.blocked || {}, locks = j.kind === "upgrade" || j.kind === "release";
     wasActive = wasActive || active;
     qs(".pk-dialog__title", d).innerHTML = `<span class="pa-title"><span class="pk-break--any">${esc(KIND[j.kind] || j.kind)}: ${esc(j.host_name)}</span> ${jobPill(j.state)}</span>`;
     const follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 20; // the reader is at the end
@@ -158,8 +158,11 @@ async function jobDialog(id, after = refreshPage) {
       ["Erstellt", esc(fmtTime(j.created, true))],
       ["Gestartet", j.started ? esc(fmtTime(j.started, true)) : `<span class="pk-muted">wartet${j.state === "queued" ? ". SSH-Aufträge starten sofort, Agents holen ihn beim nächsten Kontakt ab." : ""}</span>`],
       j.ended ? ["Beendet", `${esc(fmtTime(j.ended, true))} <span class="pk-muted">(${esc(fmtDur(j.started || j.created, j.ended))})</span>`] : null,
-    ]) + (ch.length ? `<details class="pk-more" data-keep="changes" open><summary>${icon("chevron-down")} ${app ? plural(ch.length, "Anwendung", "Anwendungen") : plural(ch.length, "Paket", "Pakete")} geändert</summary><div>${tableWrap(th(app ? "Anwendung" : "Paket") + th("Vorher") + th("Nachher"),
-      ch.map((c) => `<tr><td class="pk-mono pk-break--any">${esc(app ? appTargetLabel(c.name) : c.name)}</td><td class="pk-mono pk-break--any" data-label="Vorher">${esc(c.from || "neu")}</td><td class="pk-mono pk-break--any" data-label="Nachher">${esc(c.to)}</td></tr>`).join(""))}</div></details>` : ""); });
+    ]) + (ch.length ? `<details class="pk-more" data-keep="changes" open><summary>${icon("chevron-down")} ${app ? plural(ch.length, "Anwendung", "Anwendungen") : plural(ch.length, "Paket", "Pakete")} geändert</summary><div>${tableWrap(th(app ? "Anwendung" : "Paket") + th("Vorher") + th("Nachher") + (locks ? `<th class="pk-table__act"><span class="pk-sr">Aktionen</span></th>` : ""),
+      ch.map((c) => `<tr><td class="pk-mono pk-break--any">${esc(app ? appTargetLabel(c.name) : c.name)}</td><td class="pk-mono pk-break--any" data-label="Vorher">${esc(c.from || "neu")}</td><td class="pk-mono pk-break--any" data-label="Nachher">${esc(c.to)}${installedBlockNote(blocked[c.name])}</td>${locks ? `<td class="pk-table__act">${c.to && canBlock(c.name, j.windows) ? installedBlockBtn(c.name, c.name, blocked[c.name]) : ""}</td>` : ""}</tr>`).join(""))}</div></details>` : ""); });
+    const again = () => { wasActive = true; return load(); }; // the page behind shows the blocks too
+    qsa("[data-hblock]", box).forEach((b) => b.onclick = () => blockInstalled(b.dataset.hblock, ch.find((c) => c.name === b.dataset.hblock).to, j.host_name, again));
+    qsa("[data-hunblock]", box).forEach((b) => b.onclick = () => releaseBlock(b.dataset.hunblock, again, b.dataset.name));
     qs("[data-jl]", d).hidden = false;
     log.textContent = j.output || (active ? "Noch keine Ausgabe. Sie erscheint, sobald der Client etwas meldet." : "Keine Ausgabe.");
     if (active && follow) log.scrollTop = log.scrollHeight;

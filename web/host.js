@@ -16,18 +16,19 @@ function plWho(e) {
 }
 // plBlocks: one block per job or transaction, in the order of the list (newest first)
 const plBlocks = (list) => groupBy(list, (e) => (e.job_id ? "j" + e.job_id : [e.source, e.group, e.since || 0].join(".")));
-function plTable(list, open) {
+function plTable(list, open, blocked, win) {
   const clock = (ts) => new Date(ts * 1000).toLocaleTimeString("de-DE");
   const row = (e) => `<tr><td class="pk-break--any"><span class="pk-mono">${esc(e.name)}</span>${e.title && e.title !== e.name ? `<small>${esc(e.title)}</small>` : ""}</td>
     <td data-label="Version" class="pk-mono pk-break--any">${e.action === "remove" ? esc(e.from || "—") : e.from ? `<span class="pk-muted">${esc(e.from)} →</span> ${esc(e.to)}` : esc(e.to || "—")}</td>
-    <td data-label="Änderung">${{ install: "neu installiert", remove: "entfernt", set: "installiert" }[e.action] || "aktualisiert"}</td>
-    <td data-label="Uhrzeit" class="pk-nowrap">${e.since ? NONE : esc(clock(e.ts))}</td></tr>`;
-  return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${th("Paket") + th("Version") + th("Änderung") + th("Uhrzeit")}</tr></thead>${plBlocks(list).map(([k, es]) => {
+    <td data-label="Änderung">${{ install: "neu installiert", remove: "entfernt", set: "installiert" }[e.action] || "aktualisiert"}${installedBlockNote(blocked[e.id])}</td>
+    <td data-label="Uhrzeit" class="pk-nowrap">${e.since ? NONE : esc(clock(e.ts))}</td>
+    <td class="pk-table__act">${e.action !== "remove" && canBlock(e.name, win) ? installedBlockBtn(e.id, e.name, blocked[e.id]) : ""}</td></tr>`;
+  return `<div class="pk-tablewrap"><table class="pk-table pk-table--stack"><thead><tr>${th("Paket") + th("Version") + th("Änderung") + th("Uhrzeit")}<th class="pk-table__act"><span class="pk-sr">Aktionen</span></th></tr></thead>${plBlocks(list).map(([k, es]) => {
     const e = es[0], first = es[es.length - 1], all = open.has(k) || es.length <= PL_ROWS + 2;
     const when = e.since && !e.job_id ? `zwischen ${fmtTime(e.since, true)} und ${fmtTime(e.ts, true)}` : fmtTime(first.ts, true);
-    return `<tbody><tr class="pa-group pk-table__folder"><td colspan="4"><span class="pa-group__row"><b>${esc(when)}</b>${tag(e.job_id ? "PK95 Patch" : "Extern")}<span class="pk-muted pk-break--any">${plWho(e)}</span>
+    return `<tbody><tr class="pa-group pk-table__folder"><td colspan="5"><span class="pa-group__row"><b>${esc(when)}</b>${tag(e.job_id ? "PK95 Patch" : "Extern")}<span class="pk-muted pk-break--any">${plWho(e)}</span>
       <span class="pk-muted">${plural(es.length, "Paket", "Pakete")}</span>${e.job_id ? `<button type="button" class="pk-link" data-job="${int(e.job_id)}">Protokoll</button>` : ""}</span></td></tr>
-      ${(all ? es : es.slice(0, PL_ROWS)).map(row).join("")}${all ? "" : `<tr><td colspan="4"><button type="button" class="pk-link" data-plopen="${esc(k)}">${es.length - PL_ROWS} weitere anzeigen</button></td></tr>`}</tbody>`;
+      ${(all ? es : es.slice(0, PL_ROWS)).map(row).join("")}${all ? "" : `<tr><td colspan="5"><button type="button" class="pk-link" data-plopen="${esc(k)}">${es.length - PL_ROWS} weitere anzeigen</button></td></tr>`}</tbody>`;
   }).join("")}</table></div>`;
 }
 
@@ -111,7 +112,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
   // the history has two views: package changes (#history) and the jobs of PK95 Patch (#jobs)
   let hist = "packages";
   if (location.hash === "#jobs") { tab = "history"; hist = "jobs"; }
-  let plog = null, plBy = "", plQ = "", plSeq = 0, plTimer = 0; // the loaded package changes, their filter
+  let plog = null, plBy = "", plQ = "", plSeq = 0, plTimer = 0, plRev = blockRev; // the loaded package changes, their filter
   let pkgs = null, pkgQ = "", vulnShow = "fix"; // fix | high | all
   let live = null, done = null; // the running job (with its log so far), the one that just ended
   const plOpen = new Set(), pick = new Set(), ctPick = new Set();
@@ -122,8 +123,14 @@ PAGES["/hosts/:id"] = async (el, token) => {
     const seq = ++plSeq, last = more && plog && plog.events[plog.events.length - 1];
     const n = await GET(`${base}/changes?by=${plBy}&q=${enc(plQ.trim())}${last ? `&before=${last.ts}.${last.id}` : ""}`);
     if (token !== pageToken || seq !== plSeq) return;
-    plog = last ? { ...n, events: [...plog.events, ...n.events] } : n;
+    plog = last ? { ...n, events: [...plog.events, ...n.events], blocked: { ...plog.blocked, ...n.blocked } } : n;
     if (tab === "history" && hist === "packages") draw();
+  };
+  // relog: the same pages again, after a block was set or released
+  const relog = async () => {
+    const want = plog ? plog.events.length : 0;
+    await loadLog();
+    while (token === pageToken && plog.more && plog.events.length < want) await loadLog(true);
   };
   // need loads what the open tab shows and the client's record does not carry
   const need = async () => {
@@ -208,8 +215,8 @@ PAGES["/hosts/:id"] = async (el, token) => {
         : inv.pkgmgr === "apt" ? "Zeitpunkt und Version stammen aus dem Protokoll des Clients (dpkg.log), Befehl und Benutzer aus dem apt-Verlauf." : "Der Zeitpunkt stammt aus der Paketdatenbank des Clients (rpm), die vorherige Version aus dem Vergleich zweier Prüfungen.";
       return panel("Verlauf", !plog ? `<p class="pk-pad">${spin("Wird geladen")}</p>` : !plog.events.length
         ? (plQ || plBy ? empty("Keine Treffer", plQ ? "Suche oder Filter ändern." : plBy === "own" ? "PK95 Patch hat auf diesem Client noch nichts installiert." : "Alle bekannten Änderungen stammen von PK95 Patch.", "", "search") : empty("Noch kein Paketverlauf", "Er entsteht mit der nächsten Prüfung, auch rückwirkend, soweit die Protokolle des Clients reichen.", "", "list"))
-        : plTable(plog.events, plOpen), { flush: true, actions: filters, foot: plog && plog.more ? `<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-plnext>Ältere laden</button>` : "" })
-        + `<details class="pk-more" data-keep="how"><summary>${icon("chevron-down")} Woher kommen diese Angaben?</summary><p>${how} Als „PK95 Patch“ gilt eine Änderung nur, wenn sie zu einem Auftrag dieses Servers gehört. Alles andere ist „Extern“. Der Verlauf reicht höchstens zwei Jahre zurück.</p></details>`;
+        : plTable(plog.events, plOpen, plog.blocked || {}, (inv.os || {}).id === "windows"), { flush: true, actions: filters, foot: plog && plog.more ? `<button type="button" class="pk-btn pk-btn--plain pk-btn--small" data-plnext>Ältere laden</button>` : "" })
+        + `<details class="pk-more" data-keep="how"><summary>${icon("chevron-down")} Woher kommen diese Angaben?</summary><p>${how} Als „PK95 Patch“ gilt eine Änderung nur, wenn sie zu einem Auftrag dieses Servers gehört. Alles andere ist „Extern“. Der Verlauf reicht höchstens zwei Jahre zurück.${(inv.os || {}).id === "windows" ? " Sperren lassen sich hier nur Updates mit KB-Nummer, Programme in der Update-Liste." : ""}</p></details>`;
     },
     packages: (d) => {
       if (!pkgs) return loadingPanel();
@@ -267,7 +274,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
         run(b, async () => { await POST(`${base}/hostkey/reset`); await POST(`${base}/scan`); await reload(); }, "Schlüssel zurückgesetzt, Prüfung gestartet.");
     });
     // updates
-    on("[data-block]", (b) => { const u = up.find((x) => x.name === b.dataset.block); blockDialog({ pattern: u.name, version: noEpoch(u.new), scope: "host:" + id, hostName: h.name, groupId: g.id, groupName: g.name }, reload); });
+    on("[data-block]", (b) => { const u = up.find((x) => x.name === b.dataset.block); blockDialog({ pattern: u.name, version: blockVersion(u.name, u.new), scope: "host:" + id, hostName: h.name, groupId: g.id, groupName: g.name }, reload); });
     on("[data-unblock]", (b) => releaseBlock(b.dataset.unblock, reload));
     const ins = qs("[data-install-sel]", el);
     const sync = () => { if (ins) { ins.disabled = !pick.size || ins.hasAttribute("data-off"); ins.innerHTML = `${icon("download")} Auswahl installieren${pick.size ? ` (${pick.size})` : ""}`; } };
@@ -283,6 +290,8 @@ PAGES["/hosts/:id"] = async (el, token) => {
     on("[data-hist]", (b) => { hist = b.dataset.hist; history.replaceState({}, "", hist === "jobs" ? "#jobs" : "#history"); draw(); need().catch(toastErr); });
     on("[data-plby]", (b) => { plBy = b.dataset.plby; loadLog().catch(toastErr); });
     on("[data-plopen]", (b) => { plOpen.add(b.dataset.plopen); draw(); });
+    on("[data-hblock]", (b) => { const e = plog.events.find((x) => String(x.id) === b.dataset.hblock); blockInstalled(e.name, e.to, h.name, reload); });
+    on("[data-hunblock]", (b) => releaseBlock(b.dataset.hunblock, reload, b.dataset.name));
     on("[data-plnext]", (b) => run(b, () => loadLog(true)));
     const plq = qs("[data-plq]", el), pq = qs("[data-pq]", el);
     if (plq) plq.oninput = () => { plQ = plq.value; clearTimeout(plTimer); plTimer = setTimeout(() => loadLog().catch(toastErr), 250); };
@@ -298,6 +307,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
     if (token !== pageToken) return;
     if (prev && !r.detail.row.job) { pkgs = null; plog = null; } // the job may have changed packages
     draw();
+    if (plRev !== blockRev) { plRev = blockRev; if (plog) relog().catch(toastErr); }
     need().catch(() => {});
     // an action just queued a job: switch to the fast refresh now, not after the slow interval
     if (r.detail.row.job && !fast) { fast = true; poll(); }

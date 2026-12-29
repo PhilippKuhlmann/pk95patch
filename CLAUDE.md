@@ -109,6 +109,8 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 - Update blocks (`blocks.go`, object `block`): `PolicyParams`/`policyRun`, `BlockParams` (manual) and the patch plan
   pass them as `JobParams.Block` ("pattern@version"); `pk_blocked` in lib.sh skips them and holds them for the run
   (`pk_tmphold`, released by the EXIT trap too). `hostscript.BlockMatches` = the same version rule in Go.
+  `currentBlocks` renews the blocks of a waiting upgrade job when it is handed out. Installed versions are blocked from the
+  history and the job dialog (`InstalledBlock`, `JobView`; `blockVersion`/`canBlock` in `web/activity.js`: Windows only by KB).
 - Freeze periods (`freeze.go`, object `freeze`, cached in `c.freezes`): `policy` does nothing while frozen;
   `nextRunFree` moves the next window behind it. Rollout rings (`ring.go`): `Group.After/AfterDays`, `policyRun`
   restricts the run to versions proven in the earlier ring (`ringOf`, from job changes; cached a minute).

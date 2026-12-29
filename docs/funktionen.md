@@ -94,11 +94,15 @@ Zurück zur [README](../README.md).
   `docker compose` läuft als root; mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal
   gebaute Images: „nicht prüfbar“. Antwortet eine Registry nicht, wird sie 10 Minuten ausgelassen; je Client dauert die
   Abfrage höchstens 2 Minuten.
-- **Update-Sperren** (*Update-Sperren*, Schloss in der Update-Liste): ein Update sperren – ein Paket oder Muster
+- **Update-Sperren** (*Update-Sperren*, Schloss in der Update-Liste und im Verlauf): ein Update sperren – ein Paket oder Muster
   (`php8.4-*`), eine Version (`8.4.24` sperrt alle Builds davon, nicht 8.4.25) oder alle Versionen; für alle Clients,
   eine Richtlinie oder einen Client; optional mit Ablaufdatum. Gesperrte Updates installiert PK95 Patch weder per
   Richtlinie noch von Hand noch im Patchplan, auch nicht als Abhängigkeit (für den Lauf per `apt-mark hold`
   festgehalten). Freigeben per Klick.
+  Stellt sich ein Update erst nach der Installation als schlecht heraus, lässt es sich im *Verlauf* des Clients oder im
+  Auftrag sperren, vorgeschlagen für alle Clients, wählbar je Richtlinie. Wo es schon installiert ist, bleibt es; weitere
+  Clients bekommen es nicht mehr, auch nicht durch Aufträge, die noch warten. Bei Windows geht das im Verlauf für
+  Updates mit KB-Nummer, für Programme in der Update-Liste.
 - **Sperrzeiten**: Zeiträume ohne automatische Installation und Neustarts (alle Richtlinien oder eine). Prüfungen
   laufen weiter; das nächste Wartungsfenster wird hinter die Sperrzeit gelegt. Wartende Aufträge der betroffenen Richtlinien
   werden beim Eintragen zurückgezogen; laufende enden normal, starten den Client aber nicht mehr neu.

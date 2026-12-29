@@ -60,7 +60,21 @@ PAGES["/events"] = async (el, token) => {
 // noEpoch: "1:8.4.24-1+deb12u1" → "8.4.24-1+deb12u1" (the exact build; shortening it to 8.4.24
 // blocks every build of that release – distributions ship security fixes as new builds)
 const noEpoch = (v) => String(v || "").replace(/^\d+:/, "");
+// blockVersion: the version a block of this package names. Windows updates have none, their KB number is
+// one certain update. A block knows no "_" or "^" (el9_4): it ends before
+// (and never inside a number, which would match nothing).
+const blockVersion = (name, v) => (/^(KB\d+$|upd-)/.test(name) ? "" : (noEpoch(v).match(/^[0-9A-Za-z][0-9A-Za-z.+~-]{0,63}(?![0-9])/) || [""])[0].replace(/[.+~-]+$/, ""));
+// canBlock: may an installed package be blocked by the name it has in the history? Programs on Windows mostly
+// have another name there than as an open update.
+const canBlock = (name, win) => (win ? /^(KB\d+$|winget:|upd-)/ : /^[A-Za-z0-9][A-Za-z0-9.+_:~-]{0,127}$/).test(name);
+// installedBlockBtn: the lock (or release) button of an installed update; b = its block (scope, id), if any
+const installedBlockBtn = (key, name, b) => (b && b.scope === "all" ? act(`data-hunblock="${esc(b.id)}" data-name="${esc(name)}"`, "check", `Sperre von ${name} aufheben`) : act(`data-hblock="${esc(key)}"`, "lock", `${name} sperren`));
+const installedBlockNote = (b) => (b ? `<small data-pk-tip="${esc(b.text)}">gesperrt: ${esc(b.scope_name)}</small>` : "");
+// blockInstalled: block an update that turned out bad after it was installed, by default for all clients.
+const blockInstalled = (name, version, hostName, after) => blockDialog({ pattern: name, version: blockVersion(name, version), scope: "all", installedOn: hostName }, after);
 
+// blockRev counts the blocks set and released here: a loaded history has to be read again then
+let blockRev = 0;
 // blockDialog: block an update (one version or all), for one client, a policy or all clients.
 async function blockDialog(pre, after = refreshPage) {
   let groups = [], hosts = [];
@@ -72,7 +86,8 @@ async function blockDialog(pre, after = refreshPage) {
   hosts.forEach((x) => opts.push(["host:" + x.id, `Nur ${x.name}`]));
   formDialog({
     title: "Update sperren",
-    text: "Gesperrte Updates installiert PK95 Patch nicht: weder per Richtlinie noch über „Updates installieren“ oder den Patchplan, auch nicht als Abhängigkeit eines anderen Pakets. Freigeben geht jederzeit unter „Update-Sperren“.",
+    text: pre.installedOn ? `Auf ${pre.installedOn} ist das Update schon installiert und bleibt es auch. Die Sperre hält es von weiteren Clients fern, auch wenn deren Auftrag schon wartet. Freigeben geht jederzeit unter „Update-Sperren“.`
+      : "Gesperrte Updates installiert PK95 Patch nicht: weder per Richtlinie noch über „Updates installieren“ oder den Patchplan, auch nicht als Abhängigkeit eines anderen Pakets. Freigeben geht jederzeit unter „Update-Sperren“.",
     fields: [
       { name: "pattern", label: "Paket", value: pre.pattern || "", mono: true, required: true, hint: "Name oder Muster mit *, z. B. php8.4-* für alle PHP-8.4-Pakete." },
       { name: "version", label: "Version", value: pre.version || "", mono: true, placeholder: "leer = alle Versionen", hint: "Genau dieser Build. Gekürzt auf z. B. 8.4.24 sperrt es alle Builds davon (auch spätere Sicherheitsfixes der Distribution), nicht aber 8.4.25." },
@@ -85,6 +100,7 @@ async function blockDialog(pre, after = refreshPage) {
       const [scope, target] = v.where === "all" ? ["all", ""] : v.where.split(":");
       const until = v.until ? Math.floor(new Date(v.until + "T00:00:00").getTime() / 1000) : 0;
       await POST("/api/blocks", { pattern: v.pattern.trim(), version: v.version.trim(), scope, target, reason: v.reason, until });
+      blockRev++;
       toast(`${v.pattern.trim()} gesperrt.`);
       await after();
     },
@@ -92,7 +108,7 @@ async function blockDialog(pre, after = refreshPage) {
 }
 async function releaseBlock(id, after = refreshPage, name = "") {
   if (!(await confirmDialog({ title: name ? `Sperre von ${name} aufheben?` : "Sperre aufheben?", text: "Das Update kann danach wieder installiert werden, im nächsten Wartungsfenster der Richtlinie oder von Hand.", button: "Freigeben", tone: "" }))) return;
-  try { await DEL(`/api/blocks/${enc(id)}`); toast("Sperre aufgehoben."); await after(); } catch (e) { toastErr(e); }
+  try { await DEL(`/api/blocks/${enc(id)}`); blockRev++; toast("Sperre aufgehoben."); await after(); } catch (e) { toastErr(e); }
 }
 
 const FREEZEST = { __proto__: null, active: ["Aktiv", "yellow"], coming: ["Eingeplant", ""], ended: ["Vorbei", ""] };
@@ -104,7 +120,7 @@ PAGES["/blocks"] = async (el, token) => {
     const [rb, rf] = await Promise.all([GET("/api/blocks"), GET("/api/freezes")]);
     if (token !== pageToken) return;
     const blocks = rb.blocks || [], freezes = rf.freezes || [], box = qs("[data-body]", el);
-    redraw(box, panel("Gesperrte Updates", !blocks.length ? empty("Keine Sperren", "Alle Updates dürfen installiert werden. Sperren lassen sich auch in der Update-Liste eines Clients setzen (Schloss-Symbol).", "", "lock")
+    redraw(box, panel("Gesperrte Updates", !blocks.length ? empty("Keine Sperren", "Alle Updates dürfen installiert werden. Sperren lassen sich auch in der Update-Liste und im Verlauf eines Clients setzen (Schloss-Symbol).", "", "lock")
       : tableWrap(sortTh("Paket") + sortTh("Version") + sortTh("Gilt für") + th("Hält zurück", "pk-col-1280") + sortTh("Gesperrt seit", "pk-col-800") + sortTh("Bis") + actCol, blocks.map((b) => `<tr><td class="pk-break--any"><b class="pk-mono">${esc(b.pattern)}</b>${b.reason ? `<small>${esc(b.reason)}</small>` : ""}</td>
         <td data-label="Version" class="pk-mono pk-break--any">${b.version ? esc(b.version) : '<span class="pk-muted">alle</span>'}</td>
         <td data-label="Gilt für" class="pk-break--any">${esc(b.scope_name)}</td>
