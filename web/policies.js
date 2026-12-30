@@ -136,7 +136,7 @@ PAGES["/agents"] = async (el, token) => {
   const agentPanel = (r) => {
     const agents = [...(r.agents || [])].sort(byName);
     return panel("Angemeldete Agents", agents.length ? tableWrap(sortTh("Client") + sortTh("Zustand") + sortTh("Betriebssystem", "pk-col-800") + sortTh("Agent") + sortTh("Letzter Kontakt"), agents.map((h) => `<tr data-href="${esc(hostHref(h.id))}"><td class="pk-break--any">${hostLink(h.id, h.name)}</td>
-        <td data-label="Zustand">${hostPill(h.state)}</td><td data-label="System" class="pk-col-800 pk-break--any">${esc(h.os || "—")}</td>
+        <td data-label="Zustand">${hostPill(h.state, h.away)}</td><td data-label="System" class="pk-col-800 pk-break--any">${esc(h.os || "—")}</td>
         <td data-label="Agent" class="pk-break--any">${esc(h.agent_version || "—")}${h.agent_version && r.version && h.agent_version !== r.version ? ` ${r.auto_update ? pill("Wird aktualisiert", "blue", true) : pill("Andere Version", "yellow")}` : ""}</td>
         <td data-label="Letzter Kontakt" data-value="${int(h.last_seen)}">${ago(h.last_seen)}</td></tr>`).join("")) : empty("Noch kein Agent angemeldet", "Führe den Befehl oben auf einem Client aus, er erscheint hier nach wenigen Sekunden.", "", "desktop"), { flush: true, count: agents.length });
   };

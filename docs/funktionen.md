@@ -177,6 +177,12 @@ Zurück zur [README](../README.md).
   die endgültige Adresse eintragen. Nicht zustellbare Meldungen versucht PK95 Patch 24 Stunden lang erneut, je Kanal; Berichte
   werden am selben Tag bzw. im selben Monat nachgeholt. Nach einem Serverstart haben Agents 10 Minuten Zeit, sich zu
   melden, bevor „ohne Kontakt“ gemeldet wird.
+- **Clients, die zeitweise aus sind** (*Einstellungen → Allgemein*, „Offline melden nach“): Ein Client mit Agent gilt nach
+  10 Minuten ohne Kontakt als offline und bekommt keine neuen Aufträge. Als Fehler zählt er erst nach der eingestellten
+  Zeit (Standard 60 Minuten, 10 Minuten bis 7 Tage), dann kommt auch die Meldung. Kommt er im Wartungsfenster zurück,
+  holt die Richtlinie die Updates nach, sonst im nächsten Fenster. Bricht der Client mitten in der Installation weg, prüft
+  PK95 Patch ihn nach der Rückkehr und wiederholt sie im selben Fenster einmal. Ein nur verpasstes Fenster steht als
+  Ereignis im Protokoll, ohne Meldung. Container und Web-Anwendungen folgen nach einem Abbruch im nächsten Fenster.
 - **Patch-Bericht als PDF** pro Monat: Installationen, aktualisierte Pakete je Client (vorher/nachher), Neustarts,
   Dienst-Neustarts, offene Punkte und der aktuelle Stand – zum Herunterladen (*Aufträge*) und auf Wunsch am 1. des
   Monats automatisch per Mail/Telegram.

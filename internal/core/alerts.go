@@ -28,13 +28,13 @@ type AlertKind struct {
 var AlertKinds = []AlertKind{
 	{"upgrade_failed", "Update-Installation fehlgeschlagen", "Auch Aufträge ohne Ergebnis.", true},
 	{"scan_failed", "Client nicht erreichbar / Prüfung fehlgeschlagen", "Beim ersten Fehler nach einer erfolgreichen Prüfung.", true},
-	{"agent_offline", "Agent ohne Kontakt (10 Minuten) und wieder erreichbar", "", true},
+	{"agent_offline", "Agent ohne Kontakt und wieder erreichbar", "Nach welcher Zeit, steht unter Einstellungen → Allgemein.", true},
 	{"reboot_failed", "Neustart fehlgeschlagen oder zurückgestellt", "Zurückgestellt: z. B. Proxmox-Knoten mit laufenden Gästen.", true},
 	{"new_vuln", "Neue kritische Sicherheitslücke, per Update behebbar", "Nach dem Abgleich mit der Schwachstellen-Datenbank.", true},
 	{"eol", "Support-Ende erreicht oder in Sicht (180 Tage)", "Betriebssystem und wichtige Pakete.", true},
 	{"hostkey", "SSH-Host-Schlüssel geändert", "", true},
 	{"agent_refused", "Anmeldung als vorhandener Client abgelehnt", "Ein Agent wollte sich mit dem Anmeldeschlüssel als bereits angemeldeter Client anmelden.", true},
-	{"job_expired", "Auftrag nicht ausgeführt (Frist verstrichen)", "Z. B. Agent im Wartungsfenster offline.", true},
+	{"job_expired", "Auftrag nicht ausgeführt (Frist verstrichen)", "Verpasst ein Client nur sein Wartungsfenster, kommt keine Meldung: Er ist im nächsten dran.", true},
 	{"server_update", "Neue Version von PK95 Patch", "Auch wenn das Update von PK95 Patch fehlschlägt.", true},
 	{"upgrade_ok", "Updates installiert", "Jede erfolgreiche Installation – bei vielen Clients lieber den Bericht nutzen.", false},
 	{"reboot_ok", "Neustart ausgeführt", "", false},
@@ -573,13 +573,13 @@ func (c *Core) checkOffline(h model.Host, st HostState, now time.Time) {
 	}
 	c.alerts.mu.Unlock()
 	seen := c.lastSeen(h)
-	off := seen > 0 && now.Unix()-seen > 600
+	off := seen > 0 && now.Unix()-seen > int64(c.Settings().OfflineAfter)*60
 	switch {
 	case off && !st.OfflineAlerted && !c.justStarted(now):
 		c.updateState(h.ID, func(s *HostState) { s.OfflineAlerted = true })
 		c.Alert("agent_offline", "critical", h.Name, "Agent ohne Kontakt",
 			"Letzter Kontakt "+time.Unix(seen, 0).Format("02.01.2006 15:04")+". Läuft der Client und der Dienst pk95patch-agent?")
-	case !off && st.OfflineAlerted:
+	case !c.agentSilent(h, now) && st.OfflineAlerted: // not "!off": the time may have been raised meanwhile
 		c.updateState(h.ID, func(s *HostState) { s.OfflineAlerted = false })
 		c.Alert("agent_offline", "info", h.Name, "Agent wieder erreichbar", "")
 	}

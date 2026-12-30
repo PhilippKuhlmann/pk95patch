@@ -49,7 +49,9 @@ function hostNotes(d, live, done) {
       `<button class="pk-btn pk-btn--plain" type="button" data-job="${int(done.id)}">Protokoll</button>${act("data-donex", "x", "Ausblenden")}`);
   }
   if (row.last_error) add("red", "Letzte Prüfung fehlgeschlagen", esc(row.last_error), /Host-Schlüssel/.test(row.last_error) ? btn("data-resetkey", "key", "Schlüssel zurücksetzen") : "");
-  if (row.state === "offline") add("red", "Agent ohne Kontakt", `Letzter Kontakt ${esc(fmtAgo(row.last_seen))}. Läuft der Dienst? <code>systemctl status pk95patch-agent</code>`);
+  const seen = `Letzter Kontakt: ${esc(fmtTime(row.last_seen, true))}.`;
+  if (row.away) add("", "Zurzeit offline", `${seen} PK95 Patch meldet es erst, wenn es länger dauert (<a href="/settings" data-go>Einstellungen</a>).${g.mode && g.mode !== "off" ? " Kommt der Client im Wartungsfenster zurück, holt die Richtlinie die Updates nach, sonst im nächsten." : ""}`);
+  else if (row.state === "offline") add("red", "Agent ohne Kontakt", `${seen} Läuft der Dienst? <code>systemctl status pk95patch-agent</code>`);
   if (rk.os && rk.os.state === "eol") add("red", "Betriebssystem ohne Support", `${esc(inv.os.name)} bekommt ${rk.os.eol ? `seit ${esc(fmtDate(rk.os.eol))} ` : ""}keine Sicherheitsupdates mehr. Ein Upgrade auf eine aktuelle Version ist nötig.`, d.release && !h.disabled && !jb ? btn("data-release", "rocket", `Auf ${esc(d.release.to_name)} upgraden`) : "");
   if (rk.os && rk.os.state === "soon") add("yellow", "Support des Betriebssystems endet bald", `${esc(inv.os.name)} bekommt nur noch bis ${esc(fmtDate(rk.os.eol))} Sicherheitsupdates. Upgrade einplanen.`);
   if (row.rebooting) add("", "Neustart läuft", `Ausgelöst ${esc(fmtTime(row.rebooting, true))}. Sobald der Client wieder erreichbar ist, prüft PK95 Patch ihn neu (nach etwa einer Minute). Dann verschwinden die Hinweise zu Neustart und alten Diensten.`);
@@ -245,7 +247,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
         <button type="button" data-reboot${h.disabled ? " disabled" : ""}>${icon("power")} Neu starten</button><button type="button" data-edit>${icon("pencil")} Bearbeiten</button><hr><button type="button" class="red" data-del>${icon("trash")} Client entfernen</button></div></details>`;
     setTitle(h.name);
     const menu = qs(".pk-pagehead .pk-menu", el), wasOpen = menu && menu.open;
-    redraw(el, pageHead(`<span class="pa-title"><span class="pk-break--any">${esc(h.name)}</span> ${hostPill(h.disabled ? "disabled" : row.state)}</span>`, sub, actions, ["/hosts", "Clients"]) + hostNotes(d, live, done) + hostFacts(d)
+    redraw(el, pageHead(`<span class="pa-title"><span class="pk-break--any">${esc(h.name)}</span> ${hostPill(h.disabled ? "disabled" : row.state, row.away)}</span>`, sub, actions, ["/hosts", "Clients"]) + hostNotes(d, live, done) + hostFacts(d)
       + tabBar("Ansichten", tabs, tab, (k) => (n[k] ? ` <span class="pk-count${k === "vulns" ? "" : " pa-count--yellow"}">${n[k]}</span>` : "")) + tabBody[tab](d, findings));
     if (wasOpen) qs(".pk-pagehead .pk-menu", el).open = true;
     bind(d);

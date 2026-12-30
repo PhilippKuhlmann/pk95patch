@@ -17,7 +17,7 @@ const (
 	StateUpdates  = "updates"  // updates without security relevance
 	StateSecurity = "security" // security updates pending
 	StateError    = "error"    // the last scan failed
-	StateOffline  = "offline"  // agent silent for 10 minutes
+	StateOffline  = "offline"  // agent silent for 10 minutes (HostRow.Away: not long enough to be a problem)
 	StateNew      = "new"      // never scanned
 	StateDisabled = "disabled"
 	StateEOL      = "eol" // no pending updates, but the operating system has no support any more
@@ -120,11 +120,13 @@ type HostRow struct {
 	OSEOL        string   `json:"os_eol,omitempty"`
 	AgentVersion string   `json:"agent_version,omitempty"`
 	LastSeen     int64    `json:"last_seen,omitempty"`
-	NextWindow   int64    `json:"next_window,omitempty"`
-	Frozen       string   `json:"frozen,omitempty"` // a freeze period is on: until (DD.MM.YYYY)
-	Auto         []string `json:"auto,omitempty"`
-	Disabled     bool     `json:"disabled,omitempty"`
-	Software     []string `json:"software"` // "PHP 8.2" …
+	// Away: offline, but not yet as long as Settings.OfflineAfter – no problem so far.
+	Away       bool     `json:"away,omitempty"`
+	NextWindow int64    `json:"next_window,omitempty"`
+	Frozen     string   `json:"frozen,omitempty"` // a freeze period is on: until (DD.MM.YYYY)
+	Auto       []string `json:"auto,omitempty"`
+	Disabled   bool     `json:"disabled,omitempty"`
+	Software   []string `json:"software"` // "PHP 8.2" …
 }
 
 // eolRank: only an ended or ending support is worth a column in lists.
@@ -145,10 +147,10 @@ func (r *HostRow) addEOL(state, item string) {
 	}
 }
 
-// failing: the client does not answer or its last check failed. Open security updates decide the
+// failing: the client has not answered for too long or its last check failed. Open security updates decide the
 // state first, so the state alone does not tell.
 func (r HostRow) failing() bool {
-	return r.State == StateOffline || r.State == StateError || r.LastError != ""
+	return r.State == StateOffline && !r.Away || r.State == StateError || r.LastError != ""
 }
 
 // row builds the list entry of a host.
@@ -228,8 +230,8 @@ func (c *Core) row(h model.Host, groups map[string]model.Group, jobs map[string]
 	switch {
 	case h.Disabled:
 		r.State = StateDisabled
-	case h.Transport == model.TransportAgent && now.Unix()-r.LastSeen > 600:
-		r.State = StateOffline
+	case h.Transport == model.TransportAgent && now.Unix()-r.LastSeen > silentAfter:
+		r.State, r.Away = StateOffline, now.Unix()-r.LastSeen <= int64(c.Settings().OfflineAfter)*60
 	case st.Scanned == 0 && r.LastError == "":
 		r.State = StateNew
 	case r.LastError != "" && st.Scanned == 0:

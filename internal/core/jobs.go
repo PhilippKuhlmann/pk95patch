@@ -469,6 +469,10 @@ func (c *Core) reclaim(hostID string) {
 					// shows what it did and releases holds the script could not
 					c.updateState(hostID, func(s *HostState) { s.ScanAt = c.now().Add(10 * time.Minute).Unix() })
 				}
+				if c.retryLost(j, c.now()) {
+					c.Event("warning", j.HostName, kindLabel(j.Kind)+" ohne Ergebnis", j.Summary+". "+retryText)
+					continue
+				}
 				c.Alert("upgrade_failed", "warning", j.HostName, kindLabel(j.Kind)+" ohne Ergebnis", j.Summary)
 			}
 		}

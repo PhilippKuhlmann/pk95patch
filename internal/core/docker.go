@@ -382,7 +382,7 @@ func (c *Core) laneOwn(l lane, h model.Host, g model.Group, st HostState, now ti
 	if !in || l.done(st) == start.Unix() {
 		return false
 	}
-	if h.Transport == model.TransportAgent && now.Unix()-c.lastSeen(h) > 600 {
+	if c.agentSilent(h, now) {
 		return false
 	}
 	end := start.Add(time.Duration(lw.Duration) * time.Minute).Unix()

@@ -114,7 +114,7 @@ func (c *Core) dayEntries(day, now time.Time, groups []model.Group, members map[
 		for _, h := range members[g.ID] {
 			st := states[h.ID]
 			ch := CalendarHost{ID: h.ID, Name: h.Name, Updates: -1, Reboot: st.Inv.RebootRequired(), Done: st.PolicyWindow == start.Unix()}
-			ch.Offline = h.Transport == model.TransportAgent && now.Unix()-c.lastSeen(h) > 600
+			ch.Offline = c.agentSilent(h, now)
 			if show && !ch.Done {
 				_, n, ring := c.policyRun(h, g, st, now)
 				ch.Updates = n
@@ -171,7 +171,7 @@ func (c *Core) laneEntry(l lane, g model.Group, members []model.Host, states map
 			continue
 		}
 		ch := CalendarHost{ID: h.ID, Name: h.Name, Updates: -1, Done: l.done(st) == start.Unix()}
-		ch.Offline = h.Transport == model.TransportAgent && now.Unix()-c.lastSeen(h) > 600
+		ch.Offline = c.agentSilent(h, now)
 		if show && !ch.Done {
 			n := c.laneCount(l, h, g, st)
 			if l == laneApps {
