@@ -26,7 +26,8 @@ const virtLabel = (x) => (x.container ? VIRT[x.container] || `Container (${x.con
 
 const tag = (text, title = "") => `<span class="pk-tag"${title ? ` data-pk-tip="${esc(title)}"` : ""}>${esc(text)}</span>`;
 const tipped = (html, text) => (text ? `<span data-pk-tip="${esc(text)}">${html}</span>` : html);
-const hostPill = (s) => pill(...(HSTATE[s] || HSTATE.new));
+// away: offline, but not long enough to be a problem (Settings.OfflineAfter)
+const hostPill = (s, away) => away ? pill(HSTATE.offline[0]) : pill(...(HSTATE[s] || HSTATE.new));
 const jobPill = (s) => pill(...(JSTATE[s] || [s, ""]), s === "running");
 const sevPill = (s, score) => { const [l, t] = SEVL[s] || SEVL.unknown; return tipped(pill(score ? `${l} ${fmtNum(score)}` : l, t), score ? `CVSS ${fmtNum(score)}` : ""); };
 const modeTag = (m) => tag(MODES[m] || MODES.off);

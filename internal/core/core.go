@@ -61,6 +61,9 @@ type Settings struct {
 	ScanInterval int    `json:"scan_interval"` // hours between scans (1–48)
 	Online       bool   `json:"online"`        // look up vulnerabilities (OSV) and end-of-life dates
 	KeepDays     int    `json:"keep_days"`     // job history and events
+	// OfflineAfter: minutes an agent may be silent before it is reported and counts as a problem
+	// (10 minutes to 7 days). Its state is "offline" after 10 minutes already (agentSilent).
+	OfflineAfter int `json:"offline_after"`
 	// NoAgentUpdate switches the self-update of the agents off (default: agents update themselves).
 	NoAgentUpdate bool `json:"no_agent_update"`
 	// Notify: channels, wanted alert kinds and the daily/weekly report.
@@ -80,6 +83,10 @@ type HostState struct {
 	FirstSeen map[string]int64 `json:"first_seen,omitempty"`
 	// PolicyWindow is the start of the last maintenance window the policy handled.
 	PolicyWindow int64 `json:"policy_window,omitempty"`
+	// LostJob: a policy installation without a result (the client went away); its window LostWindow
+	// is repeated once, after a scan newer than the job.
+	LostJob    int64 `json:"lost_job,omitempty"`
+	LostWindow int64 `json:"lost_window,omitempty"`
 	// DockerWindow: the window whose container updates the policy queued (once per window).
 	DockerWindow int64 `json:"docker_window,omitempty"`
 	// AppsWindow: the same for the web application updates.
@@ -171,7 +178,7 @@ func New(st *store.Store, opt Options) (*Core, error) {
 	c.OSV = &vuln.OSVClient{HTTP: hc}
 	c.EOL = &vuln.EOLClient{HTTP: hc}
 	c.Registry = registry.New(opt.Registries)
-	s := Settings{ScanInterval: 6, Online: true, KeepDays: 180}
+	s := Settings{ScanInterval: 6, Online: true, KeepDays: 180, OfflineAfter: 60}
 	if err := st.GetSetting("settings", &s); err != nil {
 		return nil, err
 	}
@@ -196,11 +203,11 @@ func New(st *store.Store, opt Options) (*Core, error) {
 	c.Keys = keys
 	// SSH and demo jobs cannot survive a restart; agent jobs that were running are lost too
 	// (the agent reports to a job id the server still knows, so give them their timeout).
-	ended, err := st.FailStale(func(j model.Job) string {
+	ended, err := st.FailStale(func(j model.Job) (string, string) {
 		if h, err := c.Host(j.HostID); err == nil && h.Transport == model.TransportAgent {
-			return ""
+			return "", ""
 		}
-		return "Abgebrochen: PK95 Patch wurde neu gestartet"
+		return model.JobFailed, "Abgebrochen: PK95 Patch wurde neu gestartet"
 	})
 	if err != nil {
 		log.Printf("end jobs after restart: %v", err)
@@ -238,6 +245,9 @@ func normSettings(s Settings) Settings {
 	if s.KeepDays < 7 || s.KeepDays > 3650 {
 		s.KeepDays = 180
 	}
+	if s.OfflineAfter < 10 || s.OfflineAfter > 7*24*60 {
+		s.OfflineAfter = 60
+	}
 	if s.Notify.SMTPPort < 1 || s.Notify.SMTPPort > 65535 {
 		s.Notify.SMTPPort = 587
 	}
@@ -264,6 +274,9 @@ func (c *Core) SaveSettings(s Settings) (map[string]string, error) {
 	}
 	if s.KeepDays < 7 || s.KeepDays > 3650 {
 		errs["keep_days"] = "7 bis 3650 Tage."
+	}
+	if s.OfflineAfter < 10 || s.OfflineAfter > 7*24*60 {
+		errs["offline_after"] = "10 bis 10080 Minuten (7 Tage)."
 	}
 	if s.PublicURL != "" && !regexp.MustCompile(`^https?://[A-Za-z0-9.\-\[\]:]+(:\d+)?(/[^\s]*)?$`).MatchString(s.PublicURL) {
 		errs["public_url"] = "Bitte eine URL wie https://patch.example.de:8445 angeben."

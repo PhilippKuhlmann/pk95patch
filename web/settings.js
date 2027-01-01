@@ -110,11 +110,12 @@ SET_PAGES[""] = async (box, r) => {
       ${field({ name: "public_url", label: "Adresse für Agents", value: r.env_public_url || s.public_url, mono: true, wide: true, placeholder: "https://patch.example.de:8445", hint: r.env_public_url ? "Gesetzt über PK95PATCH_PUBLIC_URL." : "Leer = aus der Adresse im Browser." })}
       ${field({ name: "scan_interval", label: "Clients prüfen alle … Stunden", type: "number", value: s.scan_interval, min: 1, max: 48, hint: "Wie oft Paketlisten und verfügbare Updates gelesen werden." })}
       ${field({ name: "keep_days", label: "Verlauf aufbewahren (Tage)", type: "number", value: s.keep_days, min: 7, max: 3650 })}
+      ${field({ name: "offline_after", label: "Offline melden nach (Minuten)", type: "number", value: s.offline_after, min: 10, max: 10080, hint: "So lange darf ein Client mit Agent ohne Kontakt sein, bevor er als Fehler zählt und eine Meldung kommt. 60 = eine Stunde, 1440 = ein Tag." })}
       ${field({ name: "agent_update", type: "checkbox", label: "Agents automatisch aktualisieren", value: !s.no_agent_update, wide: true, hint: "Läuft ein Agent mit einer anderen Version als dieser Server, lädt er die neue Version (SHA-256 geprüft), tauscht sich aus und startet neu, nur wenn gerade kein Auftrag läuft." })}
       ${field({ name: "online", type: "checkbox", label: "Sicherheitslücken und Support-Ende abgleichen", value: s.online, wide: true, hint: "Fragt OSV.dev und endoflife.date nach den Versionen der wichtigen Pakete (nur Paketname, Version und Distribution werden übertragen)." })}
       ${saveRow()}</form>`);
   formSubmit(qs("form", box), async (v) => {
-    const body = { ...s, ...v, scan_interval: Number(v.scan_interval), keep_days: Number(v.keep_days), no_agent_update: !v.agent_update };
+    const body = { ...s, ...v, scan_interval: Number(v.scan_interval), keep_days: Number(v.keep_days), offline_after: Number(v.offline_after), no_agent_update: !v.agent_update };
     delete body.agent_update;
     await PUT("/api/settings", body);
     Object.assign(s, body);

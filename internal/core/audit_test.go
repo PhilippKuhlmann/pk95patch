@@ -489,6 +489,79 @@ func TestNoPolicyRestartOutsideWindow(t *testing.T) {
 	}
 }
 
+// A client that goes away during its window: the installation is repeated once when it is back in
+// time, otherwise the next window takes over.
+func TestClientAwayInWindow(t *testing.T) {
+	k := &testClock{t: time.Now()} // jobs are stamped with the real time
+	c := newCore(t, k.t)
+	c.SetNow(k.now)
+	g := saveGroup(t, c, model.Group{Name: "N", Mode: model.ModeAll, Start: k.t.Add(-30 * time.Minute).Format("15:04"), Duration: 240})
+	id := agentHost(t, c, "pc", g.ID, agentScan)
+	poll := func() model.AgentJob {
+		c.AgentSeen(id, "1")
+		j, _ := c.AgentPoll(context.Background(), id, 10*time.Millisecond)
+		return j
+	}
+	lose := func() int64 {
+		t.Helper()
+		c.Tick()
+		j := poll()
+		if j.Kind != model.JobUpgrade {
+			t.Fatalf("job = %q, want the installation (%v)", j.Kind, kinds2(t, c, id))
+		}
+		k.add(5 * time.Minute)
+		if again := poll(); again.ID != 0 { // the agent is back without a result
+			t.Fatalf("handed out %+v", again)
+		}
+		return j.ID
+	}
+	rescan := func() {
+		t.Helper()
+		c.Tick()
+		if n := len(jobsOf(c, id, model.JobUpgrade)); poll().ID != 0 {
+			t.Fatalf("a job before the check, %d installations", n)
+		}
+		k.add(11 * time.Minute)
+		poll()
+		c.Tick()
+		answer(t, c, id, model.JobScan, agentScan)
+	}
+	first := lose()
+	if e := titles(t, c, "ohne Ergebnis"); len(e) != 1 {
+		t.Errorf("events = %v", e)
+	}
+	rescan()
+	if second := lose(); second == first {
+		t.Error("not repeated")
+	}
+	rescan()
+	c.Tick()
+	if n := len(jobsOf(c, id, model.JobUpgrade)); n != 2 {
+		t.Errorf("%d installations in one window, want 2", n)
+	}
+
+	// the next window starts, the client is switched off before it fetches the job
+	k.add(24*time.Hour - 32*time.Minute)
+	poll()
+	c.Tick()
+	answer(t, c, id, model.JobScan, agentScan)
+	c.Tick()
+	k.add(4 * time.Hour)
+	c.Tick()
+	jobs := jobsOf(c, id, model.JobUpgrade)
+	if len(jobs) != 3 || jobs[0].State != model.JobCanceled || len(titles(t, c, "Wartungsfenster verpasst")) != 1 || len(titles(t, c, "nicht ausgeführt")) != 0 {
+		t.Errorf("missed: %d jobs, %+v", len(jobs), jobs[0])
+	}
+	k.add(20 * time.Hour)
+	poll()
+	c.Tick()
+	answer(t, c, id, model.JobScan, agentScan)
+	c.Tick()
+	if j := poll(); j.Kind != model.JobUpgrade {
+		t.Errorf("the next window does not make up for it: %q", j.Kind)
+	}
+}
+
 func TestQueuedPolicyJobsAndFreeze(t *testing.T) {
 	now := time.Date(2026, 12, 19, 23, 50, 0, 0, time.Local)
 	k := &testClock{t: now}

@@ -6,7 +6,7 @@ const OPEN_ROWS = 15; // clients in "Offene Punkte"
 // updClass: what a client has to install ("" = not checked yet). Containers and web applications count too.
 const updClass = (h) => h.security ? "security" : h.updates || h.docker_updates || h.app_updates ? "updates" : h.scanned ? "ok" : "";
 // last_error: the last check failed, whatever the state says; open security updates outrank it there
-const isDown = (h) => h.state === "error" || h.state === "offline" || !!h.last_error;
+const isDown = (h) => h.state === "error" || (h.state === "offline" && !h.away) || !!h.last_error;
 const unassessed = (h) => !h.disabled && !!h.scanned && (!h.assessed || !!h.incomplete); // its vulnerabilities are not (all) known
 // what is open on a client, by urgency; it gets the badge of the first one that fits
 const OPEN = [
@@ -42,11 +42,11 @@ function openReasons(h) {
 // openStats: how many clients are reachable and up to date, each card leads to its clients.
 function openStats(o, on) {
   const t = o.totals || {}, n = (fn) => on.filter(fn).length;
-  const down = n(HMATCH.error), off = n((h) => h.state === "offline"), fresh = n((h) => h.state === "new"), sec = n(HMATCH.security), upd = n(HMATCH.other), ok = n(HMATCH.ok);
+  const down = n(HMATCH.error), off = n((h) => h.state === "offline" && !h.away), away = n((h) => h.away && !isDown(h)), fresh = n((h) => h.state === "new"), sec = n(HMATCH.security), upd = n(HMATCH.other), ok = n(HMATCH.ok);
   const stat = (t, ic, value, word, sub, href) => `<a class="${tone("pk-stat", value ? t : "")}" href="${href}" data-go data-pk-tip="${esc(sub)}">${icon(ic)}<b>${value}</b><span>${word}<small>${esc(sub)}</small></span></a>`;
   return `<div class="pk-stats">
     <section><h2>${plural(on.length, "Client", "Clients")}</h2><div>
-      ${stat("green", "check", on.length - down - fresh, "Online", fresh ? `${fresh} noch nicht geprüft` : "erreichbar", "/hosts")}
+      ${stat("green", "check", on.length - down - fresh - away, "Online", [away ? `${away} kurz offline` : "", fresh ? `${fresh} noch nicht geprüft` : ""].filter(Boolean).join(", ") || "erreichbar", "/hosts")}
       ${stat("red", "power", down, down > off ? "Fehler" : "Offline", !down ? "keiner" : down === off ? "nicht erreichbar" : off ? `davon ${off} offline` : "Prüfung fehlgeschlagen", "/hosts?filter=error")}</div></section>
     <section><h2>Update-Stand</h2><div>
       ${stat("green", "check", ok, "Aktuell", "nichts offen", "/hosts?filter=ok")}

@@ -15,9 +15,10 @@ func TestSettingsRefuseOutOfRange(t *testing.T) {
 	for name, set := range map[string]func(*core.Settings, int){
 		"scan_interval": func(s *core.Settings, v int) { s.ScanInterval = v },
 		"keep_days":     func(s *core.Settings, v int) { s.KeepDays = v },
+		"offline_after": func(s *core.Settings, v int) { s.OfflineAfter = v },
 	} {
-		limits := map[string][2]int{"scan_interval": {1, 48}, "keep_days": {7, 3650}}[name]
-		for _, v := range []int{-1, 0, limits[0] - 1, limits[1] + 1, 9999} {
+		limits := map[string][2]int{"scan_interval": {1, 48}, "keep_days": {7, 3650}, "offline_after": {10, 10080}}[name]
+		for _, v := range []int{-1, 0, limits[0] - 1, limits[1] + 1, 99999} {
 			before := c.Settings()
 			s := before
 			set(&s, v)

@@ -93,7 +93,7 @@ func (c *Core) tick() {
 		if due && st.LastTry > 0 && now.Sub(time.Unix(st.LastTry, 0)) < 15*time.Minute && st.ScanAt == 0 {
 			due = false
 		}
-		if h.Transport == model.TransportAgent && now.Unix()-c.lastSeen(h) > 600 {
+		if c.agentSilent(h, now) {
 			due = false // offline agent: do not pile up jobs
 		}
 		if due {
@@ -151,26 +151,65 @@ func (c *Core) failStale(now time.Time) {
 		c.started = now
 	}
 	c.mu.Unlock()
-	ended, err := c.St.FailStale(func(j model.Job) string {
+	ended, err := c.St.FailStale(func(j model.Job) (string, string) {
 		switch {
 		case j.State == model.JobRunning && j.Started > 0 && now.Unix()-j.Started > int64(hostscript.Timeout(j.Kind))+300:
 			if c.overdueAlive(j, now) {
-				return ""
+				return "", ""
 			}
-			return "Zeitlimit überschritten – keine Antwort vom Client"
+			return model.JobFailed, "Zeitlimit überschritten – keine Antwort vom Client"
+		case j.State == model.JobQueued && j.Deadline > 0 && now.Unix() >= j.Deadline && c.missedWindow(j, now):
+			return model.JobCanceled, "Nicht ausgeführt: Der Client war im Wartungsfenster nicht erreichbar, er ist im nächsten wieder dran"
 		case j.State == model.JobQueued && j.Deadline > 0 && now.Unix() >= j.Deadline:
-			return "Nicht ausgeführt: Frist verstrichen (Wartungsfenster vorbei, Sperrzeit begonnen oder Client nicht erreichbar)"
+			return model.JobFailed, "Nicht ausgeführt: Frist verstrichen (Wartungsfenster vorbei, Sperrzeit begonnen oder Client nicht erreichbar)"
 		case j.State == model.JobQueued && now.Sub(time.Unix(j.Created, 0)) > queuedLimit:
-			return "Nicht ausgeführt: Client war 24 Stunden nicht erreichbar"
+			return model.JobFailed, "Nicht ausgeführt: Client war 24 Stunden nicht erreichbar"
 		}
-		return ""
+		return "", ""
 	})
 	if err != nil {
 		log.Printf("stale jobs: %v", err)
 	}
 	for _, j := range ended {
+		if j.State == model.JobCanceled {
+			c.Event("info", j.HostName, "Wartungsfenster verpasst", j.Summary+" ("+j.Trigger+")")
+			continue
+		}
+		if j.Started > 0 && c.retryLost(j, now) {
+			c.updateState(j.HostID, func(s *HostState) { s.ScanAt = now.Unix() })
+			c.Event("warning", j.HostName, kindLabel(j.Kind)+" ohne Ergebnis", j.Summary+". "+retryText)
+			continue
+		}
 		c.Alert("job_expired", "warning", j.HostName, kindLabel(j.Kind)+" nicht ausgeführt", j.Summary+" ("+kindLabel(j.Kind)+" vom "+time.Unix(j.Created, 0).Format("02.01.2006 15:04")+")")
 	}
+}
+
+// agentSilent: the agent has not polled for 10 minutes. It gets no new jobs then; whether that is
+// worth a message decides Settings.OfflineAfter.
+func (c *Core) agentSilent(h model.Host, now time.Time) bool {
+	return h.Transport == model.TransportAgent && now.Unix()-c.lastSeen(h) > silentAfter
+}
+
+const silentAfter = 600 // seconds
+
+// missedWindow: a policy job its client never fetched because it was off. Nothing is lost, the
+// next window does the same again.
+func (c *Core) missedWindow(j model.Job, now time.Time) bool {
+	h, err := c.Host(j.HostID)
+	return err == nil && policyTrigger(j.Trigger) && c.agentSilent(h, now)
+}
+
+const retryText = "Das Wartungsfenster läuft noch: Nach einer Prüfung wird die Installation einmal wiederholt, sobald der Client erreichbar ist."
+
+// retryLost: a policy installation ended without a result because the client went away. While its
+// window is open the policy repeats it, once (policy); false = not (again).
+func (c *Core) retryLost(j model.Job, now time.Time) bool {
+	st := c.State(j.HostID)
+	if j.Kind != model.JobUpgrade || !policyTrigger(j.Trigger) || j.Deadline <= now.Unix() || st.PolicyWindow == 0 || st.LostWindow == st.PolicyWindow {
+		return false
+	}
+	c.updateState(j.HostID, func(s *HostState) { s.LostJob, s.LostWindow = j.ID, s.PolicyWindow })
+	return true
 }
 
 func kindLabel(k string) string {
@@ -212,8 +251,17 @@ func (c *Core) policy(h model.Host, g model.Group, st HostState, now time.Time) 
 	// jobs of this window must not start after it
 	end := start.Add(time.Duration(g.Duration) * time.Minute).Unix()
 	trigger := "Richtlinie „" + g.Name + "“"
-	if h.Transport == model.TransportAgent && now.Unix()-c.lastSeen(h) > 600 {
+	if c.agentSilent(h, now) {
 		return false
+	}
+	if st.LostJob > 0 {
+		if st.PolicyWindow == start.Unix() {
+			if st.InvJob < st.LostJob {
+				return false // first see what the lost installation did (ScanAt)
+			}
+			st.PolicyWindow = 0
+		}
+		c.updateState(h.ID, func(s *HostState) { s.LostJob, s.PolicyWindow = 0, st.PolicyWindow })
 	}
 	if st.PolicyWindow == start.Unix() {
 		if c.afterPackages(h, g, st, start, end, trigger) {

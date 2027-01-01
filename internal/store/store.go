@@ -766,18 +766,18 @@ func (s *Store) FinishJob(j model.Job) error {
 // FailStale ends jobs that have been running longer than their limit or are left over from
 // a restart of the server (SSH and demo jobs cannot survive it). It returns the jobs ended.
 // reason returns why a job ends ("" = keep it).
-func (s *Store) FailStale(reason func(model.Job) string) ([]model.Job, error) {
+func (s *Store) FailStale(reason func(model.Job) (state, why string)) ([]model.Job, error) {
 	list, err := s.Jobs(JobFilter{States: []string{model.JobQueued, model.JobRunning}, Limit: 10000})
 	if err != nil {
 		return nil, err
 	}
 	var out []model.Job
 	for _, j := range list {
-		msg := reason(j)
-		if msg == "" {
+		state, msg := reason(j)
+		if state == "" {
 			continue
 		}
-		j.State, j.Summary, j.Exit = model.JobFailed, msg, -1
+		j.State, j.Summary, j.Exit = state, msg, -1
 		if err := s.FinishJob(j); err == nil {
 			out = append(out, j)
 		} else if !errors.Is(err, ErrNotFound) {
