@@ -49,7 +49,10 @@ LABEL org.opencontainers.image.title="PK95 Patch" \
 	org.opencontainers.image.source="https://github.com/PhilippKuhlmann/pk95patch" \
 	org.opencontainers.image.version="${VERSION}"
 
-RUN apk add --no-cache ca-certificates tzdata \
+# Packages fixed since the base image was made. ARG VERSION above makes every release run this anew: without it the
+# build cache would keep the packages of the first build.
+RUN apk upgrade --no-cache \
+	&& apk add --no-cache ca-certificates tzdata \
 	&& addgroup -S -g 10001 pk95patch \
 	&& adduser -S -D -H -u 10001 -G pk95patch -h /data -s /sbin/nologin pk95patch \
 	&& mkdir -p /data && chown 10001:10001 /data && chmod 0750 /data
