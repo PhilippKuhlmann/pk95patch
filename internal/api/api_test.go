@@ -276,7 +276,7 @@ func TestOutOfRange(t *testing.T) {
 		body string
 		want []string
 	}{
-		{s.putSettings, `{"scan_interval":9999,"keep_days":1}`, []string{"1 bis 48 Stunden.", "7 bis 3650 Tage."}},
+		{s.putSettings, `{"scan_interval":9999,"keep_days":1,"offline_after":5}`, []string{"1 bis 48 Stunden.", "7 bis 3650 Tage.", `"offline_after":"10 bis 10080`}},
 		{s.putNotify, `{"smtp_port":0}`, []string{`"smtp_port":"Port zwischen 1 und 65535."`}},
 		{s.saveHost, `{"transport":"ssh","address":"192.0.2.10","port":0}`, []string{`"port":"1 bis 65535."`}},
 		{s.testSSH, `{"address":"192.0.2.10","port":70000}`, []string{`"port":"1 bis 65535."`}},

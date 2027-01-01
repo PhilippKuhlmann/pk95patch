@@ -123,7 +123,13 @@ func TestAlertRetry(t *testing.T) {
 func TestOfflineAfterServerStart(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
-	agentClient(t, alertCore(t, dir, &now), "web", agentScan)
+	before := alertCore(t, dir, &now)
+	set := before.Settings()
+	set.OfflineAfter = 10
+	if errs, err := before.SaveSettings(set); err != nil || len(errs) > 0 {
+		t.Fatal(err, errs)
+	}
+	agentClient(t, before, "web", agentScan)
 	now = now.Add(20 * time.Minute)
 	c := alertCore(t, dir, &now) // the server was off for 20 minutes
 	c.Tick()
@@ -142,6 +148,40 @@ func TestOfflineAfterServerStart(t *testing.T) {
 	c.Tick()
 	if got := append(titles(t, c, "Agent ohne Kontakt"), titles(t, c, "wieder erreichbar")...); len(got) != 1 {
 		t.Errorf("after another start: %v", got)
+	}
+}
+
+// A client may be off for the time set: it is offline, but no problem and no message.
+func TestOfflineAfter(t *testing.T) {
+	now := time.Now()
+	c := alertCore(t, t.TempDir(), &now)
+	id := agentClient(t, c, "pc", agentScan)
+	c.Tick()
+	look := func(after time.Duration, away bool, errors, alerts, back int) {
+		t.Helper()
+		now = now.Add(after)
+		c.Tick()
+		r, _ := c.Row(id)
+		if r.State != core.StateOffline || r.Away != away || c.Overview().Totals.Errors != errors {
+			t.Errorf("state %s away %v errors %d", r.State, r.Away, c.Overview().Totals.Errors)
+		}
+		if a, b := len(titles(t, c, "Agent ohne Kontakt")), len(titles(t, c, "wieder erreichbar")); a != alerts || b != back {
+			t.Errorf("messages: %d offline, %d back", a, b)
+		}
+	}
+	look(30*time.Minute, true, 0, 0, 0)
+	look(31*time.Minute, false, 1, 1, 0)
+	// raising the time does not make a silent client reachable
+	set := c.Settings()
+	set.OfflineAfter = 120
+	if errs, err := c.SaveSettings(set); err != nil || len(errs) > 0 {
+		t.Fatal(err, errs)
+	}
+	look(time.Minute, true, 0, 1, 0)
+	c.AgentSeen(id, "1")
+	c.Tick()
+	if r, _ := c.Row(id); r.State == core.StateOffline || r.Away || len(titles(t, c, "wieder erreichbar")) != 1 {
+		t.Errorf("back: %s %v", r.State, r.Away)
 	}
 }
 

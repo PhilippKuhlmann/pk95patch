@@ -105,7 +105,7 @@ func (c *Core) RebootHold(h model.Host, g model.Group, manual bool) string {
 				return fmt.Sprintf("Knoten %s des Clusters wurde gerade neu gestartet – warten, bis er wieder vollständig da ist.", peer.Name)
 			}
 		}
-		if peer.Transport == model.TransportAgent && now.Unix()-c.lastSeen(peer) > 600 {
+		if c.agentSilent(peer, now) {
 			return fmt.Sprintf("Knoten %s des Clusters ist nicht erreichbar.", peer.Name)
 		}
 		if ps.LastErrorAt > ps.Scanned {
