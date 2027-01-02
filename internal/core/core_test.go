@@ -49,9 +49,9 @@ func waitIdle(t *testing.T, c *core.Core) {
 	deadline := time.Now().Add(10 * time.Second)
 	idle := 0
 	for time.Now().Before(deadline) {
+		busy := c.BusyForTest() // first: its follow-up jobs (a reboot after an upgrade) are in the list then
 		list, _ := c.St.Jobs(store.JobFilter{States: []string{model.JobQueued, model.JobRunning}})
-		if len(list) == 0 {
-			// follow-up jobs (a reboot after an upgrade) are queued right after a job ends
+		if len(list) == 0 && !busy {
 			if idle++; idle >= 5 {
 				return
 			}

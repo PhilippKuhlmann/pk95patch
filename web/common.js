@@ -128,6 +128,8 @@ function jobScope(j) {
     default: return "";
   }
 }
+// atEnd: a log is scrolled to its end, so it follows what comes
+const atEnd = (log) => log.scrollTop + log.clientHeight >= log.scrollHeight - 20;
 // jobDialog shows a job with its log and changes; it refreshes while the job runs.
 async function jobDialog(id, after = refreshPage) {
   const d = openDialog(dialogHTML({
@@ -152,7 +154,7 @@ async function jobDialog(id, after = refreshPage) {
     const active = j.state === "queued" || j.state === "running", app = j.kind === "app", ch = j.changes || [], scope = jobScope(j), blocked = j.blocked || {}, locks = j.kind === "upgrade" || j.kind === "release";
     wasActive = wasActive || active;
     qs(".pk-dialog__title", d).innerHTML = `<span class="pa-title"><span class="pk-break--any">${esc(KIND[j.kind] || j.kind)}: ${esc(j.host_name)}</span> ${jobPill(j.state)}</span>`;
-    const follow = log.scrollTop + log.clientHeight >= log.scrollHeight - 20; // the reader is at the end
+    const follow = wasActive && atEnd(log); // also for the last lines, when the job has just ended
     keepView(box, () => { box.innerHTML = (j.summary || active ? `<p class="pk-break--any">${esc(j.summary || (j.state === "queued" ? "Der Auftrag wartet." : "Der Auftrag wird ausgeführt."))}</p>` : "") + kv([
       ["Auslöser", esc(j.trigger || "—")],
       scope ? ["Umfang", esc(scope)] : null,
@@ -166,7 +168,7 @@ async function jobDialog(id, after = refreshPage) {
     qsa("[data-hunblock]", box).forEach((b) => b.onclick = () => releaseBlock(b.dataset.hunblock, again, b.dataset.name));
     qs("[data-jl]", d).hidden = false;
     log.textContent = j.output || (active ? "Noch keine Ausgabe. Sie erscheint, sobald der Client etwas meldet." : "Keine Ausgabe.");
-    if (active && follow) log.scrollTop = log.scrollHeight;
+    if (follow) log.scrollTop = log.scrollHeight;
     cb.hidden = j.state !== "queued";
     if (active) timer = setTimeout(load, 2000);
   };

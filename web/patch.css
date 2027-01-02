@@ -71,7 +71,10 @@ tr:is([data-href], [data-job]) { cursor: pointer; }
 
 /* ---------- log box (missing block) ---------- */
 .pa-log { max-height: 340px; margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--pk-line); border-radius: var(--pk-radius); background: var(--pk-track); color: var(--pk-ink); font: 400 var(--pk-text-small)/1.5 var(--pk-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.pa-log--tail { max-height: 260px; }
+.pa-log--tail { max-height: calc(21em + 26px); } /* its 14 lines without a cut */
+/* the two buttons of a client look equal: same width, and the plain one keeps its edge while a job locks it */
+@media (min-width: 641px) { .pk-pagehead .pa-even { min-width: 200px; } }
+.pk .pk-pagehead .pa-even.pk-btn--plain:disabled { opacity: 1; color: var(--pk-muted); }
 
 /* ---------- lists ---------- */
 .pa-clients { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 4px; padding: 0; list-style: none; }
