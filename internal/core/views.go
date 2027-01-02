@@ -96,7 +96,7 @@ type HostRow struct {
 	Restart   int    `json:"restart"` // services running replaced code (not protected)
 	// Rebooting: when a restart was triggered that the host has not reported back from yet.
 	Rebooting int64 `json:"rebooting,omitempty"`
-	// DockerUpdates: containers with a newer image.
+	// DockerUpdates: containers with a newer image that can be updated here.
 	DockerUpdates int `json:"docker_updates,omitempty"`
 	// AppUpdates: web applications with something to install.
 	AppUpdates  int        `json:"app_updates,omitempty"`

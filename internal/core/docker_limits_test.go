@@ -150,3 +150,26 @@ func TestImageVersions(t *testing.T) {
 		}
 	}
 }
+
+// A container started with "docker run" is listed with its newer image, but does not count as an open
+// update: nothing here could ever close it.
+func TestManualContainersDoNotCount(t *testing.T) {
+	remote, old := "sha256:"+strings.Repeat("b", 64), []string{"x@sha256:" + strings.Repeat("a", 64)}
+	inv := hostscript.Inventory{Docker: []hostscript.Container{
+		{Name: "ollama", Image: "ollama/ollama", State: "exited", Digests: old},
+		{Name: "web-1", Image: "ollama/ollama", State: "running", Project: "web", Service: "web", Digests: old},
+	}}
+	checks := []ImageCheck{{Image: "ollama/ollama", Remote: remote}}
+	for _, v := range containerViews(inv, checks) {
+		if v.Update != CtUpdate || (v.Target != "") != (v.Name == "web-1") {
+			t.Errorf("%+v", v)
+		}
+	}
+	if n := dockerUpdates(inv, checks); n != 1 {
+		t.Errorf("%d updates, want the Compose service only", n)
+	}
+	inv.Docker = inv.Docker[:1]
+	if n := dockerUpdates(inv, checks); n != 0 {
+		t.Errorf("%d updates nobody can install here", n)
+	}
+}

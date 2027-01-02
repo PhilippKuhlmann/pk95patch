@@ -129,7 +129,8 @@ func (c *Core) imageFacts(ctx context.Context, ic ImageCheck, cts []hostscript.C
 		registry.Facts
 		Failed bool `json:"failed,omitempty"`
 	}
-	key := "regimg:" + ref.Registry + "/" + ref.Repo + "@" + ic.Remote
+	key := "regimg2:" + // "regimg:" may hold the version of ubuntu
+		ref.Registry + "/" + ref.Repo + "@" + ic.Remote
 	ok, _ := c.St.CacheGet(key, ttlImageFacts, &got)
 	if ok && got.Failed {
 		ok, _ = c.St.CacheGet(key, ttlRegistry, &got)
@@ -254,11 +255,12 @@ func (c *Core) Containers() []ContainerView {
 	return out
 }
 
-// dockerUpdates counts the containers with a newer image (HostRow).
+// dockerUpdates counts the containers with a newer image that PK95 Patch can install (HostRow): one
+// started with "docker run" is listed, but would keep its client "not up to date" for ever.
 func dockerUpdates(inv hostscript.Inventory, checks []ImageCheck) int {
 	n := 0
 	for _, v := range containerViews(inv, checks) {
-		if v.Update == CtUpdate && !aioContainer(v.Name) {
+		if v.Update == CtUpdate && v.Target != "" {
 			n++
 		}
 	}
