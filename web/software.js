@@ -42,8 +42,24 @@ function ctVersions(v) {
   if (v.update !== "update") return v.version || "";
   if (v.version && v.new_version) return v.version !== v.new_version ? `${v.version} → ${v.new_version}` : `${v.version}, neu gebaut${v.new_built ? ` am ${day(v.new_built)}` : ""}`;
   if (v.new_version) return `auf ${v.new_version}`;
-  if (v.built && v.new_built) return `vom ${day(v.built)} → ${day(v.new_built)}`;
+  if (v.built && v.new_built) return `${day(v.built)} → ${day(v.new_built)}`;
   return v.new_built ? `neu vom ${day(v.new_built)}` : v.version || "";
+}
+// ctManual: a newer image, but only the person can install it: started with "docker run"
+const ctManual = (v) => v.update === "update" && !v.target && !v.project && !/Nextcloud AIO/.test(v.detail || "");
+// manualDialog: how to update such a container. The names come from the client: commands only with harmless ones.
+function manualDialog(v) {
+  const ok = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(v.name) && /^[A-Za-z0-9][A-Za-z0-9._/:-]*$/.test(v.image), off = v.state !== "running";
+  openDialog(dialogHTML({
+    title: `${v.name} von Hand aktualisieren`,
+    body: `<div class="pk-stack"><p>Der Container wurde mit <code>docker run</code> gestartet. Seine Startoptionen stehen in keiner Datei, deshalb erstellt PK95 Patch ihn nicht selbst neu.${off ? " Er läuft zurzeit nicht. Brauchst du ihn nicht mehr, genügt Schritt 3." : ""}</p>
+      ${ok ? `<div><b>1. Ports, Volumes und Variablen notieren</b></div>${codeBlock(`docker inspect ${v.name}`)}
+      <div><b>2. Neues Image laden</b></div>${codeBlock(`docker pull ${v.image}`)}
+      <div><b>3. Alten Container entfernen</b><p class="pk-muted">Benannte Volumes bleiben erhalten. Daten, die nur im Container selbst liegen, gehen verloren.</p></div>${codeBlock(`docker stop ${v.name} && docker rm ${v.name}`)}
+      <div><b>4. Mit denselben Optionen wie vorher neu starten</b></div>` : "<p>Optionen notieren (docker inspect), Image neu laden (docker pull), Container entfernen und mit denselben Optionen neu starten.</p>"}
+      <p class="pk-muted">Mit Docker Compose statt <code>docker run</code> geht es künftig hier per Klick.</p></div>`,
+    foot: `<button class="pk-btn" type="button" data-pk-close>Schließen</button>`,
+  }));
 }
 const ctKey = (v) => (v.host_id || "") + "|" + (v.target || "");
 // containerTable: rows of containers; checkboxes for Compose services (pick: Set of "host|target")
@@ -53,7 +69,7 @@ function containerTable(list, pick, withHost) {
     return `<tr><td class="pa-pick">${v.target ? `<input type="checkbox" data-ct="${esc(key)}"${pick.has(key) ? " checked" : ""} aria-label="${esc(v.name)} auswählen">` : ""}</td>
       <td class="pk-break--any"><b>${esc(v.name)}</b><small class="pk-mono pk-alt-1280">${esc(v.image)}</small></td>
       ${withHost ? `<td data-label="Client" class="pk-break--any">${hostLink(v.host_id, v.host, "containers")}</td>` : ""}
-      <td data-label="Image-Stand" class="pk-break--any">${tipped(pill(...(CTSTATE[v.update] || [v.update, ""])), v.detail)}${line(ctVersions(v), "pa-full")}</td>
+      <td data-label="Image-Stand" class="pk-break--any">${tipped(pill(...(CTSTATE[v.update] || [v.update, ""])), v.detail)}${line(ctVersions(v), "pa-full")}${ctManual(v) ? `<button class="pk-link" type="button" data-cthow="${esc(`${v.host_id || ""}|${v.name}`)}">Nur von Hand</button>` : ""}</td>
       <td data-label="Zustand">${pill(...(CTRUN[v.state] || [v.state, ""]))}</td>
       <td data-label="Image" class="pk-mono pk-break--any pk-col-1280">${esc(v.image)}</td>
       <td data-label="Compose" class="pk-break--any pk-col-1440">${compose}</td></tr>`;
@@ -61,6 +77,7 @@ function containerTable(list, pick, withHost) {
 }
 // bindContainers: the checkboxes of a container table and the button that updates the chosen ones
 function bindContainers(root, pick, btn, off, list, after) {
+  qsa("[data-cthow]", root).forEach((b) => b.onclick = () => { const v = list().find((x) => `${x.host_id || ""}|${x.name}` === b.dataset.cthow); if (v) manualDialog(v); });
   if (!btn) return;
   const sync = () => { btn.disabled = !pick.size || off; btn.innerHTML = `${icon("download")} Auswahl aktualisieren${pick.size ? ` (${pick.size})` : ""}`; };
   qsa("[data-ct]", root).forEach((c) => c.onchange = () => { c.checked ? pick.add(c.dataset.ct) : pick.delete(c.dataset.ct); sync(); });

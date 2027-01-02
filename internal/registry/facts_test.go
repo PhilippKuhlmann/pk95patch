@@ -67,6 +67,8 @@ func TestMakeFacts(t *testing.T) {
 		{"ghcr.io/x/my-app", map[string]string{"MY_APP_VERSION": "v2.1", LabelVersion: "9"}, "2.1"},
 		{"ghcr.io/x/app", map[string]string{"NODE_VERSION": "20.1.0"}, ""}, // only its base
 		{"ghcr.io/x/app", map[string]string{LabelVersion: "24.04", LabelRefName: "ubuntu"}, ""},
+		{"ollama/ollama", map[string]string{LabelVersion: "24.04"}, ""},
+		{"ghcr.io/x/app", map[string]string{LabelVersion: "24.04.5"}, "24.04.5"},
 		{"ubuntu:24.04", map[string]string{LabelVersion: "24.04", LabelRefName: "ubuntu"}, "24.04"},
 		{"grafana/grafana", map[string]string{LabelVersion: "main"}, ""},
 		{"x", map[string]string{LabelVersion: "<b>1</b>"}, ""},

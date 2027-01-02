@@ -96,7 +96,7 @@ Zurück zur [README](../README.md).
   aus der Registry, die des installierten meldet der Client bei jeder Prüfung. Compose-Dienste lassen sich per Auswahl aktualisieren (`docker compose pull` + `up -d --no-deps`, danach
   Prüfung, ob der Container läuft) – nur wenn Projektverzeichnis (samt aller übergeordneten Ordner), Compose-Dateien und
   `.env` root oder einem Mitglied der Gruppe `docker` gehören und für niemanden sonst beschreibbar sind, denn
-  `docker compose` läuft als root; mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal
+  `docker compose` läuft als root; mit `docker run` gestartete werden nur angezeigt („Nur von Hand“, mit Anleitung) und zählen nicht als offene Updates. Private Registries und lokal
   gebaute Images: „nicht prüfbar“. Antwortet eine Registry nicht, wird sie 10 Minuten ausgelassen; je Client dauert die
   Abfrage höchstens 2 Minuten.
 - **Update-Sperren** (*Update-Sperren*, Schloss in der Update-Liste und im Verlauf): ein Update sperren – ein Paket oder Muster

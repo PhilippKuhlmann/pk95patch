@@ -204,7 +204,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
       const list = cts(d), g = d.group || {}, p = d.policy || {}, ups = list.filter((v) => v.update === "update").length;
       if (!list.length) return panel("", empty("Keine Container", "Auf diesem Client läuft kein Docker, oder es meldet keine Container.", "", "apps"));
       return panel("Container", `<p class="pk-pad">Richtlinie <a href="/policies" data-go>${esc(g.name)}</a>: ${!g.docker ? "aktualisiert Container nicht automatisch." : `${p.docker_next ? `eigenes Docker-Fenster, nächstes <b>${esc(fmtNext(p.docker_next))}</b>` : p.next ? `im Paket-Fenster <b>${esc(fmtNext(p.next))}</b>, nach den Updates` : "im Paket-Fenster"}, ${(p.docker || []).length ? `aktualisiert ${esc(p.docker.join(", "))}` : "derzeit nichts zu aktualisieren"}.`}</p>${containerTable(list, ctPick, false)}`,
-        { flush: true, count: `${list.length}, ${ups ? `davon ${ups} mit neuem Image` : "alle Images aktuell oder nicht prüfbar"}`, actions: `<button class="pk-btn pk-btn--small" type="button" data-ctupd disabled></button>`,
+        { flush: true, count: `${list.length}, ${ups ? `davon ${ups} mit neuem Image${list.some(ctManual) ? ` (${list.filter(ctManual).length} nur von Hand)` : ""}` : "alle Images aktuell oder nicht prüfbar"}`, actions: `<button class="pk-btn pk-btn--small" type="button" data-ctupd disabled></button>`,
           foot: "<span>Ob ein neues Image vorliegt, fragt PK95 Patch die Registry (Docker Hub, ghcr.io …) nach dem Stand des Tags. Aktualisieren geht für Compose-Dienste; mit <code>docker run</code> gestartete Container bitte von Hand neu erstellen.</span>" });
     },
     apps: (d) => {

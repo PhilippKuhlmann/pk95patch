@@ -34,6 +34,8 @@ const (
 var (
 	versionRe = regexp.MustCompile(`^[vV]?[0-9][A-Za-z0-9._+~-]{0,63}$`)
 	nameRe    = regexp.MustCompile(`[^A-Z0-9]+`)
+	// ubuntuRe: the label an image built on ubuntu inherits, often without the one that names ubuntu.
+	ubuntuRe = regexp.MustCompile(`^[1-9][0-9]\.(04|10)$`)
 	// envAlias: images whose variable is not named like the image.
 	envAlias = map[string]string{"postgres": "PG", "node": "NODE", "httpd": "HTTPD", "mongo": "MONGO", "golang": "GOLANG"}
 )
@@ -53,8 +55,7 @@ func MakeFacts(image string, kv map[string]string, created string) Facts {
 	}
 	base := ref.Repo[strings.LastIndex(ref.Repo, "/")+1:]
 	label := kv[LabelVersion]
-	// an image built on ubuntu inherits the label of ubuntu
-	if kv[LabelRefName] == "ubuntu" && base != "ubuntu" {
+	if base != "ubuntu" && (kv[LabelRefName] == "ubuntu" || ubuntuRe.MatchString(label)) {
 		label = ""
 	}
 	env := nameRe.ReplaceAllString(strings.ToUpper(base), "_")
