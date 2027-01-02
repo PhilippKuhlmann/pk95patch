@@ -141,6 +141,35 @@ func TestOverdueJob(t *testing.T) {
 	})
 }
 
+// Why a fix does not arrive: a package left over from an older release gets no updates, so its
+// findings are not fixable; without a source for security updates they stay fixable and the client is
+// in error, although its list of updates is empty.
+func TestFixNotOffered(t *testing.T) {
+	c := newCore(t, time.Now())
+	none := strings.Replace(agentScan, "libssl3\t3.0.11-1~deb12u2\t3.0.15-1~deb12u1\t1\tDebian-Security:12/stable-security\n", "", 1)
+	left := strings.Replace(none, "@@installed\n", "@@orphans\nlibssl1.1\n@@installed\nlibssl1.1\t1.1.1w-0+deb11u1\topenssl\t\tamd64\n", 1)
+	host := scannedHost(t, c, "left", left)
+	found := map[string]bool{}
+	for _, f := range c.State(host).Software {
+		if f.ID == "openssl" {
+			found[f.Upstream] = f.NoSource
+		}
+	}
+	if r, _ := c.Row(host); r.LastError != "" || len(found) != 2 || !found["1.1.1w"] || found["3.0.11"] {
+		t.Errorf("left over: %v %q", found, r.LastError)
+	}
+	// the source is missing: that is the reason, not the packages
+	host = scannedHost(t, c, "nosec", strings.Replace(left, "@@orphans\n", "@@nosecsrc\nmissing\n@@orphans\nlibssl3\n", 1))
+	for _, f := range c.State(host).Software {
+		if f.NoSource {
+			t.Errorf("%s %s counts as left over", f.ID, f.Upstream)
+		}
+	}
+	if r, _ := c.Row(host); r.State != core.StateError || !strings.Contains(r.LastError, "Keine Paketquelle für Sicherheitsupdates") {
+		t.Errorf("no source for security updates: %s %q", r.State, r.LastError)
+	}
+}
+
 // A client whose package sources did not load is not up to date.
 func TestSourcesMissing(t *testing.T) {
 	now := time.Now()

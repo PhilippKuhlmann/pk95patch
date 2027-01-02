@@ -281,6 +281,8 @@ func (c *Core) overdueAlive(j model.Job, now time.Time) bool {
 	return false
 }
 
+const noSecurityText = "Keine Paketquelle für Sicherheitsupdates eingerichtet – der Client bekommt keine, auch wenn hier keine Updates offen sind."
+
 // sourceError: which package sources the last check could not load ("" = none). The client is
 // not up to date then, whatever the list of updates says. The Proxmox enterprise repository
 // without a subscription is no error (it has its own hint).
@@ -296,6 +298,8 @@ func sourceError(inv hostscript.Inventory) string {
 		return "Paketquelle nicht abrufbar: " + failed[0] + " – Updates daraus können fehlen."
 	case len(failed) > 1:
 		return "Paketquellen nicht abrufbar: " + strings.Join(failed, ", ") + " – Updates daraus können fehlen."
+	case inv.NoSecurity:
+		return noSecurityText
 	case inv.Refresh > 0 && !slices.Contains(inv.RepoIssues, "enterprise-unauthorized"):
 		return fmt.Sprintf("Paketquellen nicht vollständig aktualisiert (%s, Exit-Code %d) – Updates können fehlen.", firstNonEmpty(inv.PkgMgr, "Paketmanager"), inv.Refresh)
 	}
@@ -902,6 +906,9 @@ func (c *Core) saveInventory(hostID string, jobID int64, inv hostscript.Inventor
 	inv.PkgLog = nil
 	if err := c.St.Put(kindPkgs, hostID, inv.Installed); err != nil {
 		log.Printf("packages %s: %v", hostID, err)
+	}
+	if inv.NoSecurity || slices.ContainsFunc(inv.RepoIssues, func(i string) bool { return strings.HasPrefix(i, "fetch-failed:") }) {
+		inv.Orphans = nil // a source is missing, not the package's fault
 	}
 	software := detectSoftware(inv)
 	version := map[string]string{}

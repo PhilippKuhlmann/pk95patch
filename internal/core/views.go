@@ -596,6 +596,8 @@ type VulnHostItem struct {
 	Version string `json:"version"`
 	Fixed   string `json:"fixed,omitempty"`
 	Upgrade string `json:"upgrade,omitempty"` // update available on the host
+	// Unoffered: fixed in this version, but the package there is left over and gets no updates.
+	Unoffered string `json:"unoffered,omitempty"`
 }
 
 // Vulns lists all findings, worst first.
@@ -616,7 +618,7 @@ func (c *Core) Vulns() []VulnEntry {
 				} else if vuln.SevRank(f.Severity) > vuln.SevRank(e.Severity) {
 					e.Severity, e.Score = f.Severity, f.Score
 				}
-				e.Hosts = append(e.Hosts, VulnHostItem{HostID: h.ID, Host: h.Name, Package: sw.Source, Version: sw.SourceVersion, Fixed: f.Fixed, Upgrade: sw.Upgrade})
+				e.Hosts = append(e.Hosts, VulnHostItem{HostID: h.ID, Host: h.Name, Package: sw.Source, Version: sw.SourceVersion, Fixed: f.Fixed, Upgrade: sw.Upgrade, Unoffered: f.Unoffered})
 				if e.Fixed == "" {
 					e.Fixed = f.Fixed
 				}

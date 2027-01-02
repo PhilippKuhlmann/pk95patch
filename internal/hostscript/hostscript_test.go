@@ -273,6 +273,108 @@ func TestUpgradeScriptApt(t *testing.T) {
 	}
 }
 
+// Packages left over from an older release, and a system without a source for security updates.
+func TestOffers(t *testing.T) {
+	dir := stubs(t)
+	etc := t.TempDir()
+	osr := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(etc, "os-release"), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the output of apt 3.0: a package of the release, one that is only installed, one that is pinned
+	// down but offered, one of another architecture
+	if err := os.WriteFile(filepath.Join(dir, "apt-cache"), []byte(`#!/bin/sh
+if [ $# -gt 1 ]; then
+cat <<'X'
+openssl:
+  Installed: 3.0.11-1~deb12u2
+  Candidate: 3.0.15-1~deb12u1
+  Version table:
+     3.0.15-1~deb12u1 500
+        500 http://security.debian.org/debian-security bookworm-security/main amd64 Packages
+ *** 3.0.11-1~deb12u2 100
+        100 /var/lib/dpkg/status
+libssl1.1:
+  Installed: 1.1.1w-0+deb11u1
+  Candidate: 1.1.1w-0+deb11u1
+  Version table:
+ *** 1.1.1w-0+deb11u1 100
+        100 /var/lib/dpkg/status
+tzdata:
+  Installed: 2024a-0+deb12u1
+  Candidate: 2024a-0+deb12u1
+  Version table:
+     2025b-0+deb12u1 -1
+         -1 http://deb.debian.org/debian bookworm/main amd64 Packages
+ *** 2024a-0+deb12u1 100
+        100 /var/lib/dpkg/status
+libold1:i386:
+  Installed: 1.0-1
+  Candidate: 1.0-1
+  Version table:
+ *** 1.0-1 100
+        100 /var/lib/dpkg/status
+X
+exit 0
+fi
+echo "Package files:"
+echo " 100 /var/lib/dpkg/status"
+echo "     release a=now"
+echo " 500 http://download.proxmox.com/debian/pve trixie/pve-no-subscription amd64 Packages"
+echo "     release o=Proxmox,a=stable,n=trixie,l=Proxmox VE No-Subscription Debian Repository,c=pve-no-subscription,b=amd64"
+[ -n "$STUB_SECURITY" ] && echo " 500 $STUB_SECURITY amd64 Packages"
+echo "Pinned packages:"
+echo "     debian-security-support -> 1:13 with priority 500"
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	debian := "ID=debian\nVERSION_ID=\"13\"\n"
+	for _, x := range []struct {
+		os, source string
+		missing    bool
+	}{
+		{debian, "", true},
+		{debian, "http://deb.debian.org/debian trixie/main", true},
+		{debian, "http://security.debian.org/debian-security trixie-security/main", false},
+		{debian, "https://mirror.example.lan/debian trixie-security/main", false},
+		{"ID=ubuntu\nVERSION_ID=\"24.04\"\n", "http://archive.ubuntu.com/ubuntu noble-security/main", false},
+		{"ID=debian\n", "http://deb.debian.org/debian sid/main", false}, // no release, no security source
+		{"ID=raspbian\nVERSION_ID=\"12\"\n", "", false},
+	} {
+		osr(x.os)
+		inv, log := runScriptEnv(t, dir, model.JobScan, model.JobParams{}, "PK95_TEST_ETC="+etc, "STUB_SECURITY="+x.source)
+		if inv.NoSecurity != x.missing || !slices.Equal(inv.Orphans, []string{"libssl1.1", "libold1"}) || !inv.Complete {
+			t.Errorf("%q %q: missing %v orphans %v (log %s)", x.os, x.source, inv.NoSecurity, inv.Orphans, log)
+		}
+	}
+}
+
+// The same against the real apt of the machine (CI runs on Ubuntu): most packages have a source, and
+// there is one for security updates.
+func TestOffersReal(t *testing.T) {
+	if _, err := exec.LookPath("apt-cache"); err != nil {
+		t.Skip("no apt on this machine")
+	}
+	lib, err := os.ReadFile("lib.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-s")
+	cmd.Stdin = strings.NewReader(string(lib) + "\nPM=apt\nsec installed\ndpkg-query -W -f='${Package}\\n'\npk_offers\nsec end\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := Sections(string(out))
+	all, orphans := len(nonEmpty(s["installed"])), len(nonEmpty(s["orphans"]))
+	t.Logf("%d packages, %d without a source: %.300s", all, orphans, strings.Join(s["orphans"], " "))
+	if all < 50 || orphans > all/2 || len(nonEmpty(s["nosecsrc"])) != 0 {
+		t.Errorf("%d of %d packages without a source, security source %v", orphans, all, s["nosecsrc"])
+	}
+}
+
 func TestScanWithoutPackageManager(t *testing.T) {
 	dir := t.TempDir()
 	s, _ := Build(model.JobScan, model.JobParams{})

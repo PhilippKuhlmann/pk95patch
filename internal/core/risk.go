@@ -206,6 +206,8 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 			}
 		}
 		switch {
+		case !sw.Vendor && sw.NoSource:
+			sw.EOL = upstream // the distribution has dropped it
 		case !sw.Vendor && r.OS != nil:
 			// from the distribution's archive: supported as long as the release is
 			s := vuln.ViaDistro(upstream, *r.OS, sw.Cycle)
@@ -225,6 +227,9 @@ func (c *Core) Assess(ctx context.Context, hostID string) {
 		partial, err := c.osvAssess(ctx, eco, inv, r.Software, prev.Software)
 		if err != nil {
 			errs = append(errs, err.Error())
+		}
+		for i := range r.Software {
+			r.Software[i].offer()
 		}
 		r.Partial = partial
 	}
@@ -464,6 +469,32 @@ func (c *Core) osvAssess(ctx context.Context, eco string, inv hostscript.Invento
 		}
 	}
 	return partial, firstErr
+}
+
+// offer sorts the findings by what an update can close here: a package no source offers any more
+// (NoSource) gets none, whatever the distribution has fixed. Kept findings (keepFindings) may come
+// from a time when that was different.
+func (sw *SoftwareRisk) offer() {
+	moved := false
+	vs := slices.Clone(sw.Vulns) // entries of the same source share the list
+	for i := range vs {
+		switch f := &vs[i]; {
+		case sw.NoSource && f.Fixed != "":
+			f.Fixed, f.Unoffered, moved = "", f.Fixed, true
+		case !sw.NoSource && f.Unoffered != "":
+			f.Fixed, f.Unoffered, moved = f.Unoffered, "", true
+		}
+	}
+	if !moved {
+		return
+	}
+	sw.Vulns, sw.Fixable, sw.FixCounts = vs, 0, map[string]int{}
+	for _, f := range vs {
+		if f.Fixed != "" {
+			sw.Fixable++
+			sw.FixCounts[f.Severity]++
+		}
+	}
 }
 
 // keepFindings copies the findings of the same installed version from the assessment before.

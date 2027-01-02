@@ -64,6 +64,9 @@ Zurück zur [README](../README.md).
   tausend Einträge pro Kernelversion). Antwortet OSV.dev nicht, bleiben die bekannten Lücken stehen, der Client gilt als nicht
   vollständig abgeglichen, und PK95 Patch versucht es alle 15 Minuten erneut. „Nicht abgeglichen“ heißt: Keine Lücke zu
   sehen beweist hier nichts. Das gilt auch für Pakete aus Hersteller-Repositories ohne Treffer.
+  „Per Update behebbar“ ist eine Lücke nur, wenn der Client den Fix auch bekommen kann (Debian und Ubuntu): Steckt ein Paket in
+  keiner Paketquelle mehr, meist als Rest eines früheren Systems, steht es als „Altpaket“ mit einem Hinweis auf der
+  Client-Seite. Ist gar keine Quelle für Sicherheitsupdates eingerichtet, gilt der Client als Fehler statt als aktuell, mit Meldung.
 - **Support-Ende:** über [endoflife.date](https://endoflife.date) für Betriebssystem und Software. Pakete aus dem
   Archiv der Distribution gelten als unterstützt, solange die Distributionsversion es ist (Backports von
   Sicherheitsfixes); bei Fremdquellen (deb.sury.org, nginx.org, MySQL-/MariaDB-/Docker-/PGDG-Repositories, PPAs,

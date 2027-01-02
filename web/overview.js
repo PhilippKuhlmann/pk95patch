@@ -25,7 +25,7 @@ const openMatch = { "": () => true, down: isDown, security: (h) => updClass(h) =
 function openReasons(h) {
   const r = [], crit = int(h.vulns.critical);
   if (h.state === "offline") r.push(`kein Kontakt ${fmtSince(h.last_seen)}`.trim());
-  else if (isDown(h)) r.push("Prüfung fehlgeschlagen");
+  else if (isDown(h)) r.push(/^Keine Paketquelle/.test(h.last_error || "") ? "keine Quelle für Sicherheitsupdates" : "Prüfung fehlgeschlagen");
   if (h.security) r.push(plural(h.security, "Sicherheitsupdate", "Sicherheitsupdates"));
   if ((h.eol_items || []).length) r.push(`ohne Support: ${h.eol_items.join(", ")}`);
   if (crit) r.push(plural(crit, "kritische Lücke", "kritische Lücken"));

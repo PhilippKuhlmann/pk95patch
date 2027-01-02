@@ -542,6 +542,10 @@ type Inventory struct {
 	// repository without subscription), "fetch-failed:<host or repository>" (not loaded: updates
 	// from it are missing or old).
 	RepoIssues []string `json:"repo_issues,omitempty"`
+	// Orphans: installed packages no source offers any more (apt; not stored, see vuln.Found.NoSource).
+	Orphans []string `json:"-"`
+	// NoSecurity: no source for the security updates of the distribution is set up.
+	NoSecurity bool `json:"no_security,omitempty"`
 	// FullPlan: what "apt full-upgrade" would install and remove on top (only with KeptBack).
 	FullPlan *FullPlan `json:"full_plan,omitempty"`
 	PVE      *PVEInfo  `json:"pve,omitempty"`
@@ -815,7 +819,7 @@ func sectionCap(name string) int {
 	switch name {
 	case "installed", "pkglog":
 		return 60000
-	case "upgradable", "advisories", "fullplan", "plan", "skipped", "held", "keptback", "removals", "release":
+	case "upgradable", "advisories", "fullplan", "plan", "skipped", "held", "keptback", "removals", "release", "orphans":
 		return 20000
 	case "guests", "sources":
 		return 5000
@@ -877,6 +881,8 @@ func Parse(out string) Inventory {
 	inv.KeptBack = nonEmpty(s["keptback"])
 	inv.Removals = nonEmpty(s["removals"])
 	inv.RepoIssues = nonEmpty(s["repoissues"])
+	inv.Orphans = nonEmpty(s["orphans"])
+	inv.NoSecurity = slices.Contains(nonEmpty(s["nosecsrc"]), "missing")
 	if lines := nonEmpty(s["fullplan"]); len(lines) > 0 {
 		fp := &FullPlan{Install: []string{}, Remove: []string{}}
 		for _, l := range lines {

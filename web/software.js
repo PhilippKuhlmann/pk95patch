@@ -23,10 +23,13 @@ function riskNote(rk) {
   parts.push("Distributionen spielen Sicherheitsfixes oft in ältere Versionen zurück; maßgeblich ist die Paketversion der Distribution.");
   return parts.join(" ");
 }
+// fixText: the version with the fix, and whether this client gets it. f.why: why not (no source for security updates)
+const fixText = (f) => f.fixed ? `<span class="pk-mono">${esc(f.fixed)}</span><small>${f.upgrade ? "Update bereit" : f.why ? esc(f.why) : "wird hier nicht angeboten"}</small>`
+  : f.unoffered ? `<span class="pk-mono">${esc(f.unoffered)}</span><small>Altpaket, bekommt kein Update</small>` : '<span class="pk-muted">noch kein Fix</span>';
 const vulnTable = (list) => tableWrap(sortTh("Lücke") + sortTh("Schwere") + sortTh("Software") + th("Behoben in"), list.map((f) => `<tr><td class="pk-break--any">${extLink(f.url, f.id)}<small>${esc(f.summary || "")}</small></td>
     <td data-label="Schwere" data-value="${9 - (SRANK[f.severity] || 0) - (Number(f.score) || 0) / 100}">${sevPill(f.severity, f.score)}</td>
     <td data-label="Software" class="pk-break--any">${esc(f.software || "")}<small class="pk-mono">${esc(f.pkg || "")}</small></td>
-    <td data-label="Behoben in" class="pk-break--any">${f.fixed ? `<span class="pk-mono">${esc(f.fixed)}</span>${f.upgrade ? "<small>Update bereit</small>" : ""}` : '<span class="pk-muted">noch kein Fix</span>'}</td></tr>`).join(""));
+    <td data-label="Behoben in" class="pk-break--any">${fixText(f)}</td></tr>`).join(""));
 
 // ---------- containers ----------
 const CTSTATE = { __proto__: null, update: ["Neues Image", "yellow"], current: ["Aktuell", "green"], pinned: ["Per Digest fest", ""], private: ["Privat, nicht prüfbar", ""],
@@ -233,7 +236,7 @@ PAGES["/software"] = async (el, token) => {
 // fixedCell: the fixed version is per distribution; with several, the hint lists them per client.
 function fixedCell(v) {
   const hs = v.hosts || [], fixes = [...new Set(hs.map((h) => h.fixed).filter(Boolean))], open = hs.filter((h) => !h.fixed).length;
-  if (!fixes.length) return '<span class="pk-muted">noch kein Fix</span>';
+  if (!fixes.length) return hs.some((h) => h.unoffered) ? '<span class="pk-muted" data-pk-tip="Das Paket stammt aus einem früheren System und steckt in keiner Paketquelle mehr.">Altpaket, kein Update</span>' : '<span class="pk-muted">noch kein Fix</span>';
   const ready = hs.filter((h) => h.fixed && h.upgrade).length;
   const sub = line([ready ? `${ready} von ${hs.length} bereit` : "", open ? `${open} ohne Fix` : ""].filter(Boolean).join(", "), "pa-full");
   return (fixes.length === 1 ? `<span class="pk-mono pk-clamp pk-clamp--1 pa-full" data-pk-tip="${esc(fixes[0])}">${esc(fixes[0])}</span>` : tipped("je nach System", hs.map((h) => `${h.host}: ${h.fixed || "noch kein Fix"}`).join("\n"))) + sub;
