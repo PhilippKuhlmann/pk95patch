@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -119,6 +120,9 @@ type Found struct {
 	// Upgrade is the new version when one of the packages can be updated.
 	Upgrade  string `json:"upgrade,omitempty"`
 	Security bool   `json:"security,omitempty"`
+	// NoSource: no package source offers these packages any more (left over from an older release):
+	// they get no updates, whatever the distribution has fixed.
+	NoSource bool `json:"no_source,omitempty"`
 	// Path: the installation of a web application (WordPress, Nextcloud; not a package).
 	Path string `json:"path,omitempty"`
 }
@@ -233,6 +237,7 @@ func Detect(inv hostscript.Inventory) []Found {
 		for _, c := range order {
 			f := byCycle[c]
 			sort.Strings(f.Packages)
+			f.NoSource = !slices.ContainsFunc(f.Packages, func(n string) bool { return !slices.Contains(inv.Orphans, n) })
 			out = append(out, *f)
 		}
 	}

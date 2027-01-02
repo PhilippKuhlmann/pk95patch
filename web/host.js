@@ -48,7 +48,8 @@ function hostNotes(d, live, done) {
     add(done.state === "ok" ? "green" : done.state === "failed" ? "red" : "yellow", `${KIND[done.kind] || done.kind} ${{ ok: "abgeschlossen", failed: "fehlgeschlagen", canceled: "abgebrochen" }[done.state]}`, esc(done.summary || ""),
       `<button class="pk-btn pk-btn--plain" type="button" data-job="${int(done.id)}">Protokoll</button>${act("data-donex", "x", "Ausblenden")}`);
   }
-  if (row.last_error) add("red", "Letzte Prüfung fehlgeschlagen", esc(row.last_error), /Host-Schlüssel/.test(row.last_error) ? btn("data-resetkey", "key", "Schlüssel zurücksetzen") : "");
+  if (inv.no_security && /^Keine Paketquelle/.test(row.last_error || "")) add("red", "Keine Paketquelle für Sicherheitsupdates", `Auf dem Client ist keine Quelle für die Sicherheitsupdates von ${esc((inv.os || {}).name || "Debian oder Ubuntu")} eingerichtet. Er bekommt deshalb keine, auch wenn hier keine Updates offen sind. Quelle eintragen (<code>/etc/apt/sources.list.d/</code>), danach „Jetzt prüfen“.`);
+  else if (row.last_error) add("red", "Letzte Prüfung fehlgeschlagen", esc(row.last_error), /Host-Schlüssel/.test(row.last_error) ? btn("data-resetkey", "key", "Schlüssel zurücksetzen") : "");
   const seen = `Letzter Kontakt: ${esc(fmtTime(row.last_seen, true))}.`;
   if (row.away) add("", "Zurzeit offline", `${seen} PK95 Patch meldet es erst, wenn es länger dauert (<a href="/settings" data-go>Einstellungen</a>).${g.mode && g.mode !== "off" ? " Kommt der Client im Wartungsfenster zurück, holt die Richtlinie die Updates nach, sonst im nächsten." : ""}`);
   else if (row.state === "offline") add("red", "Agent ohne Kontakt", `${seen} Läuft der Dienst? <code>systemctl status pk95patch-agent</code>`);
@@ -57,6 +58,11 @@ function hostNotes(d, live, done) {
   if (row.rebooting) add("", "Neustart läuft", `Ausgelöst ${esc(fmtTime(row.rebooting, true))}. Sobald der Client wieder erreichbar ist, prüft PK95 Patch ihn neu (nach etwa einer Minute). Dann verschwinden die Hinweise zu Neustart und alten Diensten.`);
   else if (row.reboot) add("yellow", "Neustart nötig", `Seit dem letzten Update braucht der Client einen Neustart${(inv.reboot_pkgs || []).length ? ` (wegen ${names(inv.reboot_pkgs)})` : inv.reboot === "kernel" ? ", ein neuerer Kernel ist installiert" : ""}.`
     + (d.reboot_hold ? ` <b class="pa-inline">Automatisch nicht:</b> ${esc(d.reboot_hold)}` : g.reboot === "needed" && g.mode !== "off" ? " Die Richtlinie startet ihn im nächsten Wartungsfenster neu." : ""), h.disabled || jb ? "" : btn("data-reboot", "power", "Neu starten"));
+  const left = (rk.software || []).filter((s) => s.no_source && (s.vulns || []).some((f) => f.unoffered));
+  if (left.length) {
+    const vs = left.flatMap((s) => s.vulns.filter((f) => f.unoffered)), bad = vs.filter((f) => SRANK[f.severity] >= 4).length, pk = left.flatMap((s) => s.packages || []);
+    add("yellow", "Altes Paket ohne Updates", `${esc(left.map((s) => `${s.name} ${s.upstream || s.version}`).join(", "))} (<code>${names(pk)}</code>) steckt in keiner Paketquelle mehr, meist ist es der Rest eines früheren Systems. Es bekommt keine Updates, bekannt sind ${plural(vs.length, "Lücke", "Lücken")}${bad ? `, davon ${bad} kritisch oder hoch` : ""}. Braucht es nichts mehr, kann es weg. Die Vorschau zeigt, was mit entfernt würde: <code>apt-get -s remove ${esc(pk.join(" "))}</code>`);
+  }
   if ((inv.kept_back || []).length) {
     const fp = inv.full_plan, can = fp && fp.install.length > 0, heldKept = inv.kept_back.filter((n) => (inv.held || []).includes(n)), others = inv.kept_back.filter((n) => !heldKept.includes(n));
     const text = heldKept.length
@@ -190,8 +196,8 @@ PAGES["/hosts/:id"] = async (el, token) => {
       if (!row.assessed && !findings.length) return box("Nicht abgeglichen", riskNote(rk));
       const shown = findings.filter((f) => vulnShow === "all" || (vulnShow === "high" ? SRANK[f.severity] >= 4 : !!f.fixed)), noFix = findings.filter((f) => !f.fixed).length;
       return (row.assessed && !row.incomplete ? "" : callout("yellow", "Nicht vollständig abgeglichen", "Hier stehen nur die bisher bekannten Lücken, es können welche fehlen."))
-        + panel("Bekannte Lücken", shown.length ? vulnTable(shown.map((f) => ({ ...f, software: f.sw.name, pkg: f.sw.source, upgrade: f.sw.upgrade })))
-          : empty(vulnShow === "fix" ? "Nichts per Update zu beheben" : "Keine kritischen oder hohen Lücken", noFix ? `${plural(noFix, "Lücke hat", "Lücken haben")} noch keinen Fix der Distribution. Unter „Alle“ sind sie zu sehen.` : "Für die erkannten Pakete sind keine Lücken bekannt.", "", "check"),
+        + panel("Bekannte Lücken", shown.length ? vulnTable(shown.map((f) => ({ ...f, software: f.sw.name, pkg: f.sw.source, upgrade: f.sw.upgrade, why: inv.no_security ? "Paketquelle fehlt" : "" })))
+          : empty(vulnShow === "fix" ? "Nichts per Update zu beheben" : "Keine kritischen oder hohen Lücken", noFix ? `${plural(noFix, "Lücke lässt", "Lücken lassen")} sich nicht per Update beheben: Es gibt noch keinen Fix der Distribution, oder das Paket bekommt keine Updates mehr. Unter „Alle“ sind sie zu sehen.` : "Für die erkannten Pakete sind keine Lücken bekannt.", "", "check"),
         { flush: true, count: `${findings.length}, davon ${findings.length - noFix} per Update behebbar`, actions: segments("data-va", "Lücken filtern", [["fix", "Per Update behebbar"], ["high", "Kritisch und hoch"], ["all", "Alle"]], vulnShow), foot: `<span>${riskNote(rk)}</span>` });
     },
     containers: (d) => {

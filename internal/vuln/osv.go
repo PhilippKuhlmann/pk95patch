@@ -213,15 +213,17 @@ func SevRank(s string) int {
 
 // Finding is a vulnerability of one package as shown in the UI.
 type Finding struct {
-	ID        string   `json:"id"`  // CVE ID when known, else the OSV ID
-	IDs       []string `json:"ids"` // OSV records merged into this finding
-	Summary   string   `json:"summary"`
-	Severity  string   `json:"severity"`
-	Score     float64  `json:"score,omitempty"`
-	Fixed     string   `json:"fixed,omitempty"` // fixed version in the host's ecosystem ("" = no fix yet)
-	Published int64    `json:"published,omitempty"`
-	Urgency   string   `json:"urgency,omitempty"` // Debian urgency / Ubuntu priority
-	URL       string   `json:"url"`
+	ID       string   `json:"id"`  // CVE ID when known, else the OSV ID
+	IDs      []string `json:"ids"` // OSV records merged into this finding
+	Summary  string   `json:"summary"`
+	Severity string   `json:"severity"`
+	Score    float64  `json:"score,omitempty"`
+	Fixed    string   `json:"fixed,omitempty"` // fixed version in the host's ecosystem ("" = no fix yet)
+	// Unoffered: the fixed version when the client cannot get it (Found.NoSource); Fixed is empty then.
+	Unoffered string `json:"unoffered,omitempty"`
+	Published int64  `json:"published,omitempty"`
+	Urgency   string `json:"urgency,omitempty"` // Debian urgency / Ubuntu priority
+	URL       string `json:"url"`
 }
 
 // cveOf returns the CVE id a record is about ("" when it covers several or none).

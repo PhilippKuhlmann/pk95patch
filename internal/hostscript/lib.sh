@@ -568,6 +568,7 @@ pk_installed() {
 	apt) apt-mark showhold 2>/dev/null ;;
 	dnf) dnf -q versionlock list 2>/dev/null | sed -n 's/^\([A-Za-z0-9._+-]*\)-[0-9].*/\1/p' ;;
 	esac
+	pk_offers
 }
 
 # pk_rpm_updates prints "name<TAB>[epoch:]version-release<TAB>arch<TAB>repo" of the available
@@ -620,6 +621,29 @@ pk_pinned() {
 # pk_apt_sim pkg…: would "install --only-upgrade" of these packages work without removals?
 pk_apt_sim() {
 	apt-get -s -q -o Debug::NoLocking=1 --no-remove install --only-upgrade "$@" >/dev/null 2>&1
+}
+
+# pk_offers (apt): why a fix may never arrive although it exists.
+#   orphans   installed packages no source offers any more, mostly left over from an older release
+#   nosecsrc  "missing" when no source of a Debian or Ubuntu release is one for security updates
+pk_offers() {
+	[ "$PM" = apt ] && have apt-cache || return 0
+	sec orphans
+	# the version table lists the sources of every version: "500 http://…"; an installed version
+	# without one has only "100 /var/lib/dpkg/status"
+	dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\n' 2>/dev/null | awk -F'\t' '$1 ~ /^[ih]i/ { print $2 }' | sort -u |
+		xargs apt-cache policy 2>/dev/null | awk '
+			function out() { if (n != "" && !offered) print n }
+			/^[^ ].*:$/ { out(); n = $1; sub(/:.*/, "", n); offered = 0; next }
+			/^ +-?[0-9]+ / && $2 != "/var/lib/dpkg/status" { offered = 1 }
+			END { out() }'
+	sec nosecsrc
+	poid=$(sed -n 's/^ID=//p' "${PK95_TEST_ETC:-/etc}/os-release" 2>/dev/null | tr -d '"')
+	case $poid in debian | ubuntu) ;; *) return 0 ;; esac
+	grep -q '^VERSION_ID=' "${PK95_TEST_ETC:-/etc}/os-release" || return 0 # testing, unstable
+	popol=$(apt-cache policy 2>/dev/null | sed '/^Pinned packages:/,$d')
+	[ -n "$popol" ] || return 0
+	printf '%s\n' "$popol" | grep -qiE -e '-security|security\.(debian|ubuntu)' || echo missing
 }
 
 # pk_upgradable prints "name<TAB>current<TAB>new<TAB>security(0|1)<TAB>origin" (needs fresh lists).

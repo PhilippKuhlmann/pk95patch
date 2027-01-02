@@ -236,6 +236,8 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
   quiet ≤ 15 min, ≤ 24 h).
 - Agent updates: the agent trusts only `release.json` + `.sig` (`signedSum`: key, version newer, file of its platform). They lie next to
   the agent files (helper, `install`, Docker image: CI takes the files of the published release, `pk95patch-release verify`).
+- Fixes that never arrive (`pk_offers`, apt): `@@orphans` → `vuln.Found.NoSource` (package left over, `SoftwareRisk.offer` moves `Fixed`
+  to `Unoffered`: not fixable), `@@nosecsrc` → `Inventory.NoSecurity` (`sourceError`: client state error; then no package counts as orphan).
 - Rings: compare through `ringKey` – a KB counts by its number (open "verfügbar", installed "installiert"); proof also from `pkg_events`.
 - Windows install command: the certificate check is compiled (`PK95Pin`, `pinPS`; also in PK95 Endpoint and PK95 Monitoring) – a
   script block fails on .NET threads without a runspace.
