@@ -88,7 +88,9 @@ Zurück zur [README](../README.md).
 - **Docker-Container** (*Container*, Reiter auf der Client-Seite): Prüfungen melden die Container (Image, Stand,
   Compose-Projekt/-Dienst). PK95 Patch fragt die Registry (Docker Hub, ghcr.io, quay.io …, anonym per HEAD, 6 h
   zwischengespeichert, nur bei erlaubten Online-Abfragen) nach dem aktuellen Digest des Tags und zeigt Container mit
-  neuerem Image. Compose-Dienste lassen sich per Auswahl aktualisieren (`docker compose pull` + `up -d --no-deps`, danach
+  neuerem Image, dazu von welcher auf welche Version das Update führt. Die Version nennt das Image selbst (Label oder
+  Variable wie `NGINX_VERSION`); fehlt sie, steht dort das Baudatum. Die des neuen Images liest PK95 Patch einmal je Image
+  aus der Registry, die des installierten meldet der Client bei jeder Prüfung. Compose-Dienste lassen sich per Auswahl aktualisieren (`docker compose pull` + `up -d --no-deps`, danach
   Prüfung, ob der Container läuft) – nur wenn Projektverzeichnis (samt aller übergeordneten Ordner), Compose-Dateien und
   `.env` root oder einem Mitglied der Gruppe `docker` gehören und für niemanden sonst beschreibbar sind, denn
   `docker compose` läuft als root; mit `docker run` gestartete werden nur angezeigt. Private Registries und lokal

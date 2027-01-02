@@ -159,6 +159,22 @@ func (r *Runner) Digest(_ context.Context, image string) (string, error) {
 	return "sha256:demo-" + image, nil
 }
 
+// Facts implements core.Registry for the demo: the digests carry the version ("sha256:vw-1.32.5").
+func (r *Runner) Facts(_ context.Context, image, digest string) (registry.Facts, error) {
+	v, built := simImage(digest)
+	return registry.MakeFacts(image, map[string]string{registry.LabelVersion: v}, built), nil
+}
+
+// simImage: version and build time of a simulated image.
+func simImage(digest string) (version, built string) {
+	version = digest[strings.LastIndex(digest, "-")+1:]
+	days := 30
+	for _, c := range digest {
+		days = (days*7 + int(c)) % 60
+	}
+	return version, time.Date(2026, 10, 1+days, 6, 0, 0, 0, time.UTC).Format(time.RFC3339)
+}
+
 func (h *simHost) dockerLines() string {
 	var b strings.Builder
 	for _, ct := range h.containers {
@@ -171,7 +187,12 @@ func (h *simHost) dockerLines() string {
 		if ct.project != "" {
 			pr, sv = ct.project, ct.service
 		}
-		fmt.Fprintf(&b, "%s|%s|sha256:img-%s|running|%s|%s|%s\n", ct.name, ct.image, ct.name, pr, sv, dg)
+		facts := "created=2026-09-12T08:00:00Z"
+		if ct.digest != "" {
+			v, built := simImage(ct.digest)
+			facts = "created=" + built + " " + registry.LabelVersion + "=" + v
+		}
+		fmt.Fprintf(&b, "%s|%s|sha256:img-%s|running|%s|%s|%s|%s\n", ct.name, ct.image, ct.name, pr, sv, dg, facts)
 	}
 	return b.String()
 }

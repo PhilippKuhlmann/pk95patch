@@ -657,6 +657,8 @@ type Container struct {
 	Project string   `json:"project,omitempty"`
 	Service string   `json:"service,omitempty"`
 	Digests []string `json:"digests,omitempty"` // repo digests of the local image ("repo@sha256:…")
+	// Facts: what the image says about itself: "created" and the keys registry.MakeFacts looks at.
+	Facts map[string]string `json:"facts,omitempty"`
 }
 
 // DockerUpdated is the result of updating one Compose service.
@@ -946,6 +948,16 @@ func Parse(out string) Inventory {
 			}
 			if f[6] != "-" {
 				ct.Digests = strings.Fields(f[6])
+			}
+			if len(f) > 7 { // older agents do not report it
+				for _, x := range strings.Fields(f[7]) {
+					if k, v, ok := strings.Cut(x, "="); ok && len(x) <= 160 && len(ct.Facts) < 20 {
+						if ct.Facts == nil {
+							ct.Facts = map[string]string{}
+						}
+						ct.Facts[k] = v
+					}
+				}
 			}
 			inv.Docker = append(inv.Docker, ct)
 		}

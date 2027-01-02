@@ -32,6 +32,16 @@ const vulnTable = (list) => tableWrap(sortTh("Lücke") + sortTh("Schwere") + sor
 const CTSTATE = { __proto__: null, update: ["Neues Image", "yellow"], current: ["Aktuell", "green"], pinned: ["Per Digest fest", ""], private: ["Privat, nicht prüfbar", ""],
   local: ["Lokal gebaut", ""], unknown: ["Prüfung fehlgeschlagen", "red"], unchecked: ["Noch nicht geprüft", ""] };
 const CTRUN = { __proto__: null, running: ["Läuft", "green"], restarting: ["Startet neu", "yellow"], paused: ["Pausiert", ""], exited: ["Gestoppt", ""], created: ["Gestoppt", ""], dead: ["Fehler", "red"] };
+// ctVersions: from which version to which an update leads, by what the images say; without a version their build
+// dates. A container that is up to date shows its version.
+function ctVersions(v) {
+  const day = (ts) => (ts ? fmtDay(ts) : "");
+  if (v.update !== "update") return v.version || "";
+  if (v.version && v.new_version) return v.version !== v.new_version ? `${v.version} → ${v.new_version}` : `${v.version}, neu gebaut${v.new_built ? ` am ${day(v.new_built)}` : ""}`;
+  if (v.new_version) return `auf ${v.new_version}`;
+  if (v.built && v.new_built) return `vom ${day(v.built)} → ${day(v.new_built)}`;
+  return v.new_built ? `neu vom ${day(v.new_built)}` : v.version || "";
+}
 const ctKey = (v) => (v.host_id || "") + "|" + (v.target || "");
 // containerTable: rows of containers; checkboxes for Compose services (pick: Set of "host|target")
 function containerTable(list, pick, withHost) {
@@ -40,7 +50,7 @@ function containerTable(list, pick, withHost) {
     return `<tr><td class="pa-pick">${v.target ? `<input type="checkbox" data-ct="${esc(key)}"${pick.has(key) ? " checked" : ""} aria-label="${esc(v.name)} auswählen">` : ""}</td>
       <td class="pk-break--any"><b>${esc(v.name)}</b><small class="pk-mono pk-alt-1280">${esc(v.image)}</small></td>
       ${withHost ? `<td data-label="Client" class="pk-break--any">${hostLink(v.host_id, v.host, "containers")}</td>` : ""}
-      <td data-label="Image-Stand">${tipped(pill(...(CTSTATE[v.update] || [v.update, ""])), v.detail)}</td>
+      <td data-label="Image-Stand" class="pk-break--any">${tipped(pill(...(CTSTATE[v.update] || [v.update, ""])), v.detail)}${line(ctVersions(v), "pa-full")}</td>
       <td data-label="Zustand">${pill(...(CTRUN[v.state] || [v.state, ""]))}</td>
       <td data-label="Image" class="pk-mono pk-break--any pk-col-1280">${esc(v.image)}</td>
       <td data-label="Compose" class="pk-break--any pk-col-1440">${compose}</td></tr>`;
@@ -57,7 +67,7 @@ function bindContainers(root, pick, btn, off, list, after) {
 // updateContainers: one docker job per client for the picked containers; after gets those that were ordered
 async function updateContainers(list, after) {
   const services = [...new Map(list.map((v) => [ctKey(v), v])).values()], n = services.length;
-  if (!n || !(await confirmDialog({ title: `${n === 1 ? services[0].name : n + " Container"} aktualisieren?`, text: `Betroffen: ${esc(nameList(services.map((v) => `${v.target} auf ${v.host}`)))}. Je Dienst wird das neue Image geladen (docker compose pull) und der Container neu erstellt (docker compose up -d). Der Dienst ist dabei kurz nicht erreichbar. Daten in Volumes bleiben erhalten.`, button: "Aktualisieren", tone: "" }))) return;
+  if (!n || !(await confirmDialog({ title: `${n === 1 ? services[0].name : n + " Container"} aktualisieren?`, text: `Betroffen: ${esc(nameList(services.map((v) => `${v.target} auf ${v.host}${ctVersions(v) ? ` (${ctVersions(v)})` : ""}`)))}. Je Dienst wird das neue Image geladen (docker compose pull) und der Container neu erstellt (docker compose up -d). Der Dienst ist dabei kurz nicht erreichbar. Daten in Volumes bleiben erhalten.`, button: "Aktualisieren", tone: "" }))) return;
   const ok = [], failed = [];
   for (const [id, vs] of groupBy(services, (v) => v.host_id)) {
     try { await POST(`/api/hosts/${enc(id)}/docker`, { targets: vs.map((v) => v.target) }); ok.push(...vs); }

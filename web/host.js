@@ -148,6 +148,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
     } catch (e) { /* keep the last view */ }
   };
   const blockedOf = (d) => d.blocked || {};
+  const cts = (d) => (d.containers || []).map((v) => ({ ...v, host_id: id, host: d.host.name })); // ctKey needs the client
 
   const tabBody = {
     updates: (d) => {
@@ -194,7 +195,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
         { flush: true, count: `${findings.length}, davon ${findings.length - noFix} per Update behebbar`, actions: segments("data-va", "Lücken filtern", [["fix", "Per Update behebbar"], ["high", "Kritisch und hoch"], ["all", "Alle"]], vulnShow), foot: `<span>${riskNote(rk)}</span>` });
     },
     containers: (d) => {
-      const list = d.containers || [], g = d.group || {}, p = d.policy || {}, ups = list.filter((v) => v.update === "update").length;
+      const list = cts(d), g = d.group || {}, p = d.policy || {}, ups = list.filter((v) => v.update === "update").length;
       if (!list.length) return panel("", empty("Keine Container", "Auf diesem Client läuft kein Docker, oder es meldet keine Container.", "", "apps"));
       return panel("Container", `<p class="pk-pad">Richtlinie <a href="/policies" data-go>${esc(g.name)}</a>: ${!g.docker ? "aktualisiert Container nicht automatisch." : `${p.docker_next ? `eigenes Docker-Fenster, nächstes <b>${esc(fmtNext(p.docker_next))}</b>` : p.next ? `im Paket-Fenster <b>${esc(fmtNext(p.next))}</b>, nach den Updates` : "im Paket-Fenster"}, ${(p.docker || []).length ? `aktualisiert ${esc(p.docker.join(", "))}` : "derzeit nichts zu aktualisieren"}.`}</p>${containerTable(list, ctPick, false)}`,
         { flush: true, count: `${list.length}, ${ups ? `davon ${ups} mit neuem Image` : "alle Images aktuell oder nicht prüfbar"}`, actions: `<button class="pk-btn pk-btn--small" type="button" data-ctupd disabled></button>`,
@@ -233,7 +234,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
   const draw = () => {
     const d = r.detail, h = d.host, row = d.row, inv = d.inv || {}, rk = d.risk || {}, up = inv.upgradable || [], off = h.disabled || row.job ? " disabled" : "";
     prunePick(pick, up.filter((u) => !blockedOf(d)[u.name]).map((u) => u.name)); // installed or blocked meanwhile
-    prunePick(ctPick, (d.containers || []).map(ctKey));
+    prunePick(ctPick, cts(d).map(ctKey));
     const findings = [];
     for (const sw of rk.software || []) for (const f of sw.vulns || []) findings.push({ ...f, sw });
     const urgent = findings.filter((f) => f.fixed && SRANK[f.severity] >= 4).length;
@@ -286,7 +287,7 @@ PAGES["/hosts/:id"] = async (el, token) => {
     sync();
     // vulnerabilities, containers, applications
     on("[data-va]", (b) => { vulnShow = b.dataset.va; draw(); });
-    bindContainers(el, ctPick, qs("[data-ctupd]", el), !!row.job || h.disabled, () => (d.containers || []).map((v) => ({ ...v, host_id: id, host: h.name })), reload);
+    bindContainers(el, ctPick, qs("[data-ctupd]", el), !!row.job || h.disabled, () => cts(d), reload);
     on("[data-appupd]", (b) => appDialog(me, d.apps.find((a) => a.target === b.dataset.appupd), reload));
     // history and packages
     on("[data-hist]", (b) => { hist = b.dataset.hist; history.replaceState({}, "", hist === "jobs" ? "#jobs" : "#history"); draw(); need().catch(toastErr); });

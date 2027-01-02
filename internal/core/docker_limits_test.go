@@ -16,6 +16,9 @@ import (
 type registryFunc func(ctx context.Context, image string) (string, error)
 
 func (f registryFunc) Digest(ctx context.Context, image string) (string, error) { return f(ctx, image) }
+func (f registryFunc) Facts(context.Context, string, string) (registry.Facts, error) {
+	return registry.Facts{}, nil
+}
 
 // Registries that do not answer hold the worker up only once and only for a limited time, and their
 // containers stay in the list.
@@ -90,5 +93,60 @@ func TestImageCheckLimits(t *testing.T) {
 	// our own time was up, that says nothing about the registry
 	if ok, _ := st.CacheGet("regdown:slow.example", time.Hour, new(string)); ok {
 		t.Error("slow registry marked as down")
+	}
+}
+
+type factsRegistry struct {
+	remote string
+	asked  int
+	fail   bool
+}
+
+func (r *factsRegistry) Digest(context.Context, string) (string, error) { return r.remote, nil }
+func (r *factsRegistry) Facts(_ context.Context, _, digest string) (registry.Facts, error) {
+	r.asked++
+	if r.fail || digest != r.remote {
+		return registry.Facts{}, fmt.Errorf("no")
+	}
+	return registry.Facts{Version: "5.0.12", Created: 1797588000}, nil
+}
+
+// The version of a newer image is asked once, and only when a container runs an older one.
+func TestImageVersions(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "pk95patch.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	c, err := New(st, Options{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &factsRegistry{remote: "sha256:" + strings.Repeat("b", 64)}
+	c.Registry = r
+	ct := func(image, digest string) []hostscript.Container {
+		return []hostscript.Container{{Name: "n", Image: image, Digests: []string{"x@" + digest},
+			Facts: map[string]string{"created": "2026-11-02T10:00:00Z", registry.LabelSchema: "5.0.9"}}}
+	}
+	view := func(cts []hostscript.Container) ContainerView {
+		return containerViews(hostscript.Inventory{Docker: cts}, c.checkImages(context.Background(), cts))[0]
+	}
+	if v := view(ct("nodered/node-red", r.remote)); v.Update != CtCurrent || v.Version != "5.0.9" || v.NewVersion != "" || r.asked != 0 {
+		t.Errorf("current: %+v, asked %d", v, r.asked)
+	}
+	old := ct("nodered/node-red", "sha256:"+strings.Repeat("a", 64))
+	for range 2 { // the tag is cached already, its version is not
+		if v := view(old); v.Update != CtUpdate || v.Version != "5.0.9" || v.NewVersion != "5.0.12" || v.NewBuilt != 1797588000 || v.Built == 0 || r.asked != 1 {
+			t.Errorf("outdated: %+v, asked %d", v, r.asked)
+		}
+	}
+	// no answer: the update still shows, and the registry is not asked every time
+	r.fail = true
+	silent := ct("other/app", "sha256:"+strings.Repeat("a", 64))
+	for range 2 {
+		if v := view(silent); v.Update != CtUpdate || v.NewVersion != "" || r.asked != 2 {
+			t.Errorf("no answer: %+v, asked %d", v, r.asked)
+		}
 	}
 }
