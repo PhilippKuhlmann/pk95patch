@@ -457,7 +457,7 @@ pk_restart_units() {
 }
 
 # pk_docker: the containers (when Docker runs): "name|image|image id|state|compose project|
-# compose service|repo digests (space separated, - when none)"; "|" cannot occur in these values.
+# compose service|repo digests (space separated, - when none)|image facts"; "|" cannot occur in these values.
 # An image can bring any label: quoted (%q: no line breaks), and only names Compose allows count.
 pk_docker() {
 	have docker || return 0
@@ -471,8 +471,17 @@ pk_docker() {
 			pdpr=${pdpr%\"} pdsv=${pdsv%\"}
 			case $pdpr/$pdsv in *[!A-Za-z0-9_./-]* | */*/*) pdpr=- pdsv=- ;; esac
 			pddg=$(docker image inspect --format '{{join .RepoDigests " "}}' "$pdid" 2>/dev/null)
-			printf '%s|%s|%s|%s|%s|%s|%s\n' "${pdn#/}" "$pdimg" "$pdid" "$pdst" "$pdpr" "$pdsv" "${pddg:--}"
+			printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "${pdn#/}" "$pdimg" "$pdid" "$pdst" "$pdpr" "$pdsv" "${pddg:--}" "$(pk_image_facts "$pdid")"
 		done
+}
+
+# pk_image_facts ID: what the image says about its age and version, "created=… KEY=value …"; the
+# server picks the version (registry.MakeFacts). Only known labels and NAME_VERSION variables of the
+# image (never of the container: those are the user's), and only harmless characters.
+pk_image_facts() {
+	docker image inspect --format 'created={{.Created}}{{"\n"}}{{with .Config}}{{range $k, $v := .Labels}}{{$k}}={{$v}}{{"\n"}}{{end}}{{range .Env}}{{.}}{{"\n"}}{{end}}{{end}}' "$1" 2>/dev/null |
+		grep -E '^(created|org\.opencontainers\.image\.version|org\.opencontainers\.image\.ref\.name|org\.label-schema\.version|[A-Z][A-Z0-9_]{0,40}_VERSION)=[A-Za-z0-9._+:~-]{1,80}$' |
+		head -n 20 | tr '\n' ' '
 }
 
 pk_auto() {

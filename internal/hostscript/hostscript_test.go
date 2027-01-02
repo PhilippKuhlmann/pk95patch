@@ -965,6 +965,8 @@ func TestDockerScripts(t *testing.T) {
 	stub := `case "$*" in
 "ps -aq") echo c1; echo c2 ;;
 "compose version") echo "Docker Compose version v2.29" ;;
+image\ inspect\ *.Created*sha256:i1) printf '%s\n' created=2026-12-01T10:00:00Z org.opencontainers.image.version=1.32.4 'org.opencontainers.image.title=a|b' 'EVIL_VERSION=1|x' SECRET=abc NODE_VERSION=20.1 '@@end' ;;
+image\ inspect\ *.Created*) exit 1 ;;
 inspect\ --format\ *Name*) echo "/vaultwarden|vaultwarden/server:latest|sha256:i1|running|\"vaultwarden\"|\"vaultwarden\""; echo "/builder|myapp:dev|sha256:i2|exited|-|-"; printf '%s\n' '/evil|x|sha256:i2|running|"a\n@@end"|"b|c"' ;;
 "image inspect --format {{join .RepoDigests \" \"}} sha256:i1") echo "vaultwarden/server@sha256:old" ;;
 "image inspect --format {{join .RepoDigests \" \"}} sha256:i2") echo "" ;;
@@ -993,6 +995,10 @@ exit 0`
 	if !inv.DockerKnown || len(inv.Docker) != 3 || inv.Docker[0].Name != want[0].Name || inv.Docker[0].Project != "vaultwarden" ||
 		!slices.Equal(inv.Docker[0].Digests, want[0].Digests) || inv.Docker[1].Project != "" || inv.Docker[2].Project != "" || inv.Docker[2].Service != "" || len(inv.Docker[1].Digests) != 0 {
 		t.Fatalf("docker = %+v (log %s)", inv.Docker, log)
+	}
+	// what the image says about itself: known keys with harmless values only
+	if f := inv.Docker[0].Facts; len(f) != 3 || f["created"] != "2026-12-01T10:00:00Z" || f["org.opencontainers.image.version"] != "1.32.4" || f["NODE_VERSION"] != "20.1" || inv.Docker[1].Facts != nil {
+		t.Errorf("facts = %v, %v", f, inv.Docker[1].Facts)
 	}
 	ds, _ := Build(model.JobDocker, model.JobParams{Targets: []string{"vaultwarden/vaultwarden", "gone/app", "evil/app"}})
 	runDocker := func() Inventory {

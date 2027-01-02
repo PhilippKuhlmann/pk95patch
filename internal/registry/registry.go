@@ -109,14 +109,7 @@ func (c *Client) Digest(ctx context.Context, image string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	scheme := c.Scheme
-	if scheme == "" {
-		scheme = "https"
-	}
-	if slices.Contains(c.internal, strings.ToLower(ref.Registry)) {
-		ctx = context.WithValue(ctx, internalKey{}, true)
-	}
-	u := fmt.Sprintf("%s://%s/v2/%s/manifests/%s", scheme, ref.Registry, ref.Repo, url.PathEscape(ref.Tag))
+	u, ctx := c.address(ctx, ref, "manifests", ref.Tag)
 	token := ""
 	for try := 0; try < 2; try++ {
 		d, resp, err := c.fetch(ctx, http.MethodHead, u, token)
@@ -148,6 +141,19 @@ func (c *Client) Digest(ctx context.Context, image string) (string, error) {
 		}
 	}
 	return "", ErrAuth
+}
+
+// address is the URL of a manifest (by tag or digest) or blob; the context says whether the
+// registry is a listed internal one.
+func (c *Client) address(ctx context.Context, ref Ref, kind, name string) (string, context.Context) {
+	scheme := c.Scheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	if slices.Contains(c.internal, strings.ToLower(ref.Registry)) {
+		ctx = context.WithValue(ctx, internalKey{}, true)
+	}
+	return fmt.Sprintf("%s://%s/v2/%s/%s/%s", scheme, ref.Registry, ref.Repo, kind, url.PathEscape(name)), ctx
 }
 
 // fetch requests the manifest; the digest comes from the header (GET: else the body's hash).

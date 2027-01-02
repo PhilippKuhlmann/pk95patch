@@ -23,6 +23,8 @@ import (
 // Registry resolves the current digest of an image tag (registry.Client; tests use a fake).
 type Registry interface {
 	Digest(ctx context.Context, image string) (string, error)
+	// Facts: version and build time of the image with that digest.
+	Facts(ctx context.Context, image, digest string) (registry.Facts, error)
 }
 
 // ImageCheck is what the registry said about an image (Risk.Docker).
@@ -32,12 +34,16 @@ type ImageCheck struct {
 	Error  string `json:"error,omitempty"`
 	Pinned bool   `json:"pinned,omitempty"`
 	Auth   bool   `json:"auth,omitempty"` // private registry
+	// New: what the image at the registry says about itself (only asked when it is newer).
+	New *registry.Facts `json:"new,omitempty"`
 }
 
 const (
 	ttlRegistry = 6 * time.Hour
 	// ttlRegistryDown: a registry that gave no answer is left alone for this time.
 	ttlRegistryDown = 10 * time.Minute
+	// ttlImageFacts: a digest always means the same image. Without an answer we ask again after ttlRegistry.
+	ttlImageFacts = 90 * 24 * time.Hour
 )
 
 // registryBudget bounds the lookups for one host: one worker assesses all hosts, and the names of
@@ -73,6 +79,7 @@ func (c *Core) checkImages(ctx context.Context, cts []hostscript.Container) []Im
 		key := "reg:" + ct.Image
 		var cached ImageCheck
 		if ok, _ := c.St.CacheGet(key, ttlRegistry, &cached); ok {
+			cached.New = c.imageFacts(ctx, cached, cts)
 			out = append(out, cached)
 			continue
 		}
@@ -101,10 +108,52 @@ func (c *Core) checkImages(ctx context.Context, cts []hostscript.Container) []Im
 		}
 		if ic.Error == "" {
 			_ = c.St.CachePut(key, ic)
+			ic.New = c.imageFacts(ctx, ic, cts)
 		}
 		out = append(out, ic)
 	}
 	return out
+}
+
+// imageFacts asks for the version of a newer image, when one of the containers runs an older one
+// (Docker Hub counts it as a pull). nil = nothing known.
+func (c *Core) imageFacts(ctx context.Context, ic ImageCheck, cts []hostscript.Container) *registry.Facts {
+	if ic.Remote == "" || !slices.ContainsFunc(cts, func(ct hostscript.Container) bool { return ct.Image == ic.Image && outdated(ct, ic.Remote) }) {
+		return nil
+	}
+	ref, err := registry.Parse(ic.Image)
+	if err != nil {
+		return nil
+	}
+	var got struct {
+		registry.Facts
+		Failed bool `json:"failed,omitempty"`
+	}
+	key := "regimg:" + ref.Registry + "/" + ref.Repo + "@" + ic.Remote
+	ok, _ := c.St.CacheGet(key, ttlImageFacts, &got)
+	if ok && got.Failed {
+		ok, _ = c.St.CacheGet(key, ttlRegistry, &got)
+	}
+	if !ok {
+		if ctx.Err() != nil {
+			return nil
+		}
+		f, err := c.Registry.Facts(ctx, ic.Image, ic.Remote)
+		if err != nil && ctx.Err() != nil {
+			return nil // our own time was up
+		}
+		got.Facts, got.Failed = f, err != nil
+		_ = c.St.CachePut(key, got)
+	}
+	if got.Facts == (registry.Facts{}) {
+		return nil
+	}
+	return &got.Facts
+}
+
+// outdated: the container's image came from a registry and is not the one the tag means now.
+func outdated(ct hostscript.Container, remote string) bool {
+	return len(ct.Digests) > 0 && !slices.ContainsFunc(ct.Digests, func(d string) bool { return strings.HasSuffix(d, "@"+remote) })
 }
 
 // Container states for the UI.
@@ -131,6 +180,12 @@ type ContainerView struct {
 	Target string `json:"target,omitempty"`
 	Update string `json:"update"`
 	Detail string `json:"detail,omitempty"`
+	// Version and Built: the image in use; New…: the one an update brings. All by the image's own
+	// account, each may be missing.
+	Version    string `json:"version,omitempty"`
+	Built      int64  `json:"built,omitempty"`
+	NewVersion string `json:"new_version,omitempty"`
+	NewBuilt   int64  `json:"new_built,omitempty"`
 }
 
 // containerViews combines the scan and the registry checks of a host.
@@ -141,6 +196,8 @@ func containerViews(inv hostscript.Inventory, checks []ImageCheck) []ContainerVi
 		if t := ct.Project + "/" + ct.Service; ct.Project != "" && hostscript.ValidComposeTarget(t) && !aioContainer(ct.Name) {
 			v.Target = t
 		}
+		f := registry.MakeFacts(ct.Image, ct.Facts, ct.Facts["created"])
+		v.Version, v.Built = f.Version, f.Created
 		i := slices.IndexFunc(checks, func(x ImageCheck) bool { return x.Image == ct.Image })
 		switch {
 		case i < 0:
@@ -152,10 +209,13 @@ func containerViews(inv hostscript.Inventory, checks []ImageCheck) []ContainerVi
 			v.Update, v.Detail = CtUnknown, checks[i].Error
 		case len(ct.Digests) == 0:
 			v.Update, v.Detail = CtLocal, "lokal gebautes Image – kein Vergleich möglich"
-		case slices.ContainsFunc(ct.Digests, func(d string) bool { return strings.HasSuffix(d, "@"+checks[i].Remote) }):
+		case !outdated(ct, checks[i].Remote):
 			v.Update = CtCurrent
 		default:
 			v.Update = CtUpdate
+			if n := checks[i].New; n != nil {
+				v.NewVersion, v.NewBuilt = n.Version, n.Created
+			}
 		}
 		if aioContainer(ct.Name) {
 			// Nextcloud AIO renews its containers itself (application "Nextcloud AIO")

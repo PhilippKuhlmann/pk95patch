@@ -117,11 +117,13 @@ Installation and env: `README.md`; every feature with its rules: `docs/funktione
 - Freeze periods (`freeze.go`, object `freeze`, cached in `c.freezes`): `policy` does nothing while frozen;
   `nextRunFree` moves the next window behind it. Rollout rings (`ring.go`): `Group.After/AfterDays`, `policyRun`
   restricts the run to versions proven in the earlier ring (`ringOf`, from job changes; cached a minute).
-- Docker (`docker.go`, `internal/registry`): scans report `@@docker` ("name|image|id|state|project|service|digests");
+- Docker (`docker.go`, `internal/registry`): scans report `@@docker` ("name|image|id|state|project|service|digests|facts");
   `Assess` asks `c.Registry` for the tag's digest (cache `reg:<image>`, 6 h; the demo runner is the registry) and
   stores `Risk.Docker`; `containerViews` compares with the local repo digests. Job `docker` (`Targets`
   "project/service", validated + checked against the last scan by `DockerParams`); docker.sh reads the project
-  directory and compose files from the container labels itself.
+  directory and compose files from the container labels itself. Versions: `registry.MakeFacts` is the one rule for the local image
+  (`Container.Facts`, `pk_image_facts`) and the new one (`Client.Facts`, asked once per digest and only when outdated – a pull at
+  Docker Hub); image claims, for display only.
 - Windows (`internal/hostscript/win/*.ps1`, `BuildFor("windows", …)`): PowerShell 5.1-compatible scripts with the same
   `@@sections` (pkgmgr `winupdate`, upgradable with KB/severity/title as fields 6–8, names `KB…`, `upd-…`,
   `winget:<id>`). `PK95_TEST_WIN` = fixture directory (tests run under pwsh; `TestWindowsScriptsPS51` rejects
