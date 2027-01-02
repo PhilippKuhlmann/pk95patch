@@ -242,15 +242,18 @@ PAGES["/hosts/:id"] = async (el, token) => {
     if (!tabs.some(([k]) => k === tab)) tab = "updates";
     const n = { updates: up.length, vulns: urgent, containers: int(row.docker_updates), apps: int(row.app_updates) };
     const sub = [inv.os && inv.os.name, virtLabel(inv), h.site].filter(Boolean).map(esc).join(" · ");
-    const actions = `<button class="pk-btn pk-btn--plain" type="button" data-scan${off}>${icon("refresh")} Jetzt prüfen</button><button class="pk-btn" type="button" data-upgrade${up.length ? off : " disabled"}>${icon("download")} Updates installieren</button>
+    const actions = `<button class="pk-btn pk-btn--plain pa-even" type="button" data-scan${off}>${icon("refresh")} Jetzt prüfen</button><button class="pk-btn pa-even" type="button" data-upgrade${up.length ? off : " disabled"}>${icon("download")} Updates installieren</button>
       <details class="pk-menu"><summary class="pk-btn pk-btn--plain">Mehr ${icon("chevron-down")}</summary><div class="pk-menu__box">
         ${inv.pve && inv.pve.product === "pve" ? `<a href="/proxmox" data-go>${icon("sync")} Proxmox-Patchplan</a>` : ""}${d.release && !h.disabled ? `<button type="button" data-release${off}>${icon("rocket")} Auf ${esc(d.release.to_name)} upgraden</button>` : ""}
         <button type="button" data-reboot${h.disabled ? " disabled" : ""}>${icon("power")} Neu starten</button><button type="button" data-edit>${icon("pencil")} Bearbeiten</button><hr><button type="button" class="red" data-del>${icon("trash")} Client entfernen</button></div></details>`;
     setTitle(h.name);
     const menu = qs(".pk-pagehead .pk-menu", el), wasOpen = menu && menu.open;
+    const log = qs(".pa-log--tail", el), up0 = log && !atEnd(log) ? log.scrollTop : -1; // somebody reads further up
     redraw(el, pageHead(`<span class="pa-title"><span class="pk-break--any">${esc(h.name)}</span> ${hostPill(h.disabled ? "disabled" : row.state, row.away)}</span>`, sub, actions, ["/hosts", "Clients"]) + hostNotes(d, live, done) + hostFacts(d)
       + tabBar("Ansichten", tabs, tab, (k) => (n[k] ? ` <span class="pk-count${k === "vulns" ? "" : " pa-count--yellow"}">${n[k]}</span>` : "")) + tabBody[tab](d, findings));
     if (wasOpen) qs(".pk-pagehead .pk-menu", el).open = true;
+    const tail = qs(".pa-log--tail", el);
+    if (tail) tail.scrollTop = up0 < 0 ? tail.scrollHeight : up0;
     bind(d);
   };
 
